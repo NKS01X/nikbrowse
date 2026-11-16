@@ -1,0 +1,11 @@
+[package]
+name = "browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "UI shell and CEF integration (window, tab strip, URL bar)"
+
+[[bin]]
+name = "browser"
+path = "src/main.rs"

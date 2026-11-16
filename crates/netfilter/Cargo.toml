@@ -1,0 +1,7 @@
+[package]
+name = "netfilter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Network request filtering on top of the adblock engine"

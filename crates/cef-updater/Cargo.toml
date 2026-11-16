@@ -1,0 +1,11 @@
+[package]
+name = "cef-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Rust CEF updater: index JSON, SHA1 verify, versioned install, symlink switch"
+
+[[bin]]
+name = "cef-updater"
+path = "src/main.rs"

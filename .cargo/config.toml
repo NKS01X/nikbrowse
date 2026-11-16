@@ -1,0 +1,3 @@
+# Personal-use build: tune for the build machine's CPU.
+[build]
+rustflags = ["-C", "target-cpu=native"]

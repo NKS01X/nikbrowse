@@ -1,0 +1,11 @@
+[package]
+name = "bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Benchmark harness (CSV output) and criterion benches"
+
+[[bin]]
+name = "bench"
+path = "src/main.rs"

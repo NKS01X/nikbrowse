@@ -9,3 +9,9 @@ description = "UI shell and CEF integration (window, tab strip, URL bar)"
 [[bin]]
 name = "browser"
 path = "src/main.rs"
+
+[dependencies]
+# Pinned. Minimal features: the default set pulls in build-util (clap, serde,
+# plist, ...) that we do not need at runtime. If this fails to build, restore
+# the default features first and report the error.
+cef = { version = "=156.6.0", default-features = false, features = ["sandbox"] }

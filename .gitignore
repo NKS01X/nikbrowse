@@ -1,0 +1,23 @@
+# Build output
+target/
+
+# Downloaded CEF distributions (versioned dirs, archives, and the "current" symlink)
+cef/
+cef-dist/
+*.tar.bz2
+*.tar.xz
+
+# Benchmark CSV output
+bench-results/
+*.csv
+!urls.csv
+
+# Per-user environment files that live in this directory (not part of the project)
+/.cache/
+/.claude/
+/.config/
+/.gitconfig
+/.npm/
+/.npm-global/
+/.ssh/
+/.wget-hsts

@@ -1,4 +1,14 @@
-# Personal Rust browser (CEF)
+<p align="center">
+  <img src="assets/banner.webp" alt="NikBrowse — Browse Fast. Browse Smart." width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/icon.png" alt="NikBrowse icon" width="96">
+</p>
+
+# NikBrowse
+
+**Browse Fast. Browse Smart.**
 
 A personal-use native desktop browser for Ubuntu 24.04, written entirely in Rust on top of prebuilt CEF (via `cef` 156.6.0 from cef-rs). Chromium is not forked or compiled.
 

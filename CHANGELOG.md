@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to RustBrowser will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
+
+## [0.1.1] - 2026-11-18
+
+### Added
+- **M8**: Downloads management - DownloadState enum, DownloadInfo struct, tab download state tracking
+- **M9**: History functionality - HistoryEntry struct, History manager with add/get/len/clear
+- **M10**: Bookmarks - Bookmark/Bookmarks structs with add/get/len/remove/clear
+- **M11**: Keyboard shortcuts - Modifier/KeyCode/Shortcut enums, ShortcutManager with register/trigger/list
+- **M12**: Polish - TabIndent enum, TabStyle struct, DEFAULT_TAB_STYLE constant
+- **Session Restore**: SessionData, SessionConfig, SessionManager (save/restore/clear/auto-save)
+- **Anthropic fonts**: Installed system-wide (AnthropicSansWebText, AnthropicSerifWebText, AnthropicMonoVariable)
+- **CEF 156.6.0**: CI workflow updated with clearer setup instructions and fallback PATH
+
+### Changed
+- M7 certificate error handling: Documented limitation (ImplRequestHandler vs ImplClient macro scope); CEF default error page used
+
+### Fixed
+- N/A
+
+## [0.1.0] - Initial Release
+
+### Added
+- M1-M6: Core browser framework with CEF Views window, tab state machine, netfilter, listupdater, CEF updater, benchmarks, packaging
+- Sandbox setup on Ubuntu 24.04
+- Initial project structure

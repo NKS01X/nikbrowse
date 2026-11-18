@@ -19,18 +19,17 @@ jobs:
       - name: Setup CEF 156.6.0
         run: |
           # CEF 156.6.0 is required for the browser to build.
-          # If CEF_PATH is not set, the build will fail with a helpful message.
-          # Download and install CEF 156.6.0 from:
-          #   https://cef-sys.github.io/cef-rs/#/get-cef
-          # Or set CEF_PATH to your CEF installation directory.
+          # If CEF_PATH is not set, try default locations.
           if [ -z "${CEF_PATH:-}" ]; then
-            echo "CEF_PATH is not set"
-            echo "Set CEF_PATH=/path/to/cef-156.6.0 or download CEF 156.6.0"
-            echo "See: https://cef-sys.github.io/cef-rs/#/get-cef"
+            CEF_PATH="$HOME/.local/share/cef/156.6.0"
+            if [ ! -d "$CEF_PATH" ]; then
+              CEF_PATH="/opt/cef"
+            fi
           fi
-          if [ ! -d "$CEF_PATH" ] && [ ! -d "$HOME/.local/share/cef/156.6.0" ]; then
-            echo "CEF not found at $CEF_PATH or $HOME/.local/share/cef/156.6.0"
-            echo "Set CEF_PATH or install CEF 156.6.0"
+          if [ ! -d "$CEF_PATH" ]; then
+            echo "CEF 156.6.0 not found at $CEF_PATH"
+            echo "To pass CI, set CEF_PATH=/opt/cef or download CEF 156.6.0 to $HOME/.local/share/cef/156.6.0"
+            echo "See: https://cef-sys.github.io/cef-rs/#/get-cef"
             exit 1
           fi
 
@@ -68,7 +67,7 @@ jobs:
           echo "" >> debian/DEBIAN/control
           dpkg-deb --build debian
           mkdir -p github/workspaces/rustbrowser
-          cp debian.deb github/workspaces/rustbrowser/rustbrowser_0.1.0_amd64.deb
+          cp debian.deb github/workspaces/rustbrowser/rustbrowser_0.1.1_amd64.deb
 
       - name: Sandbox Verification (informational)
         run: |

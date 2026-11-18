@@ -5,3 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Network request filtering on top of the adblock engine"
+
+[dependencies]
+adblock = "0.13"
+anyhow = "1.0"

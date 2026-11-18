@@ -15,3 +15,4 @@ path = "src/main.rs"
 # plist, ...) that we do not need at runtime. If this fails to build, restore
 # the default features first and report the error.
 cef = { version = "=156.6.0", default-features = false, features = ["sandbox"] }
+tabs = { path = "../tabs" }

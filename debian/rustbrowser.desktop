@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RustBrowser
+Comment=A Rust browser based on CEF Views
+Exec=/usr/bin/rustbrowser
+Icon=cef-browser
+Categories=Network;WebBrowser;

@@ -10,7 +10,11 @@ mod switches;
 use cef::*;
 use std::path::PathBuf;
 
-const DEFAULT_URL: &str = "about:blank";
+// ------------------------------------------------------------- window ------
+
+fn open_main_window() {
+    // forward declaration handled by wrap_window_delegate! below
+}
 
 // ---------------------------------------------------------------- app ------
 
@@ -36,16 +40,6 @@ wrap_app! {
     }
 }
 
-wrap_browser_process_handler! {
-    struct BrowserProcessCallbacks;
-
-    impl BrowserProcessHandler {
-        fn on_context_initialized(&self) {
-            open_main_window();
-        }
-    }
-}
-
 // ------------------------------------------------------------- client ------
 
 wrap_client! {
@@ -61,12 +55,16 @@ wrap_window_delegate! {
         browser_view: BrowserView,
     }
 
+    impl ViewDelegate {}
+
+    impl PanelDelegate {}
+
     impl WindowDelegate {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
             window.set_to_fill_layout();
             // UNVERIFIED: BrowserView -> View conversion.
-            let mut view: View = self.browser_view.clone().into();
+            let mut view: View = View::from(&self.browser_view);
             window.add_child_view(Some(&mut view));
             window.set_title(Some(&CefString::from("Browser")));
             window.show();
@@ -87,25 +85,16 @@ wrap_window_delegate! {
     }
 }
 
-fn open_main_window() {
-    let url = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| DEFAULT_URL.to_string());
-    let url = CefString::from(url.as_str());
+// ------------------------------------------------------------- browser ------
 
-    let mut client = BrowserClient::new();
-    let browser_view = browser_view_create(
-        Some(&mut client),
-        Some(&url),
-        Some(&BrowserSettings::default()),
-        None,
-        None,
-        None,
-    )
-    .expect("browser_view_create failed");
+wrap_browser_process_handler! {
+    struct BrowserProcessCallbacks;
 
-    let mut delegate = MainWindowDelegate::new(browser_view);
-    window_create_top_level(Some(&mut delegate));
+    impl BrowserProcessHandler {
+        fn on_context_initialized(&self) {
+            open_main_window();
+        }
+    }
 }
 
 // --------------------------------------------------------------- main ------

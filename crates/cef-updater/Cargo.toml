@@ -6,6 +6,10 @@ license.workspace = true
 publish.workspace = true
 description = "Rust CEF updater: index JSON, SHA1 verify, versioned install, symlink switch"
 
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [[bin]]
 name = "cef-updater"
 path = "src/main.rs"

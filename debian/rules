@@ -1,0 +1,8 @@
+#!/usr/bin/make -f
+# Dh_make compatible rules file for rustbrowser
+
+%:
+	dh $@
+
+override_dh_install:
+	dh_install

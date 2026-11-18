@@ -6,74 +6,88 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Install system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential pkg-config cmake ninja-build curl unzip \
+            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
+            libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 \
+            libgtk-3-dev libx11-dev libxcb1-dev libxi6 libxtst6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
       - name: Cache CEF
+        id: cef-cache
         uses: actions/cache@v4
         with:
           path: ~/.local/share/cef
           key: cef-156.6.0-linux
 
-      - name: Setup CEF 156.6.0
+      - name: Download CEF 156.6.0
+        if: steps.cef-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo install export-cef-dir --version "=156.6.0" --locked \
+            || cargo install export-cef-dir --locked
+          export-cef-dir --force "$HOME/.local/share/cef/156.6.0"
+
+      - name: Set CEF environment
         run: |
           CEF_DIR="$HOME/.local/share/cef/156.6.0"
-          if [ ! -d "$CEF_DIR" ]; then
-            cargo install export-cef-dir
-            export-cef-dir --force "$CEF_DIR"
-          fi
+          test -d "$CEF_DIR" || { echo "CEF missing at $CEF_DIR"; exit 1; }
           echo "CEF_PATH=$CEF_DIR" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$CEF_DIR:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-
-      - name: Install Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-
-      - name: Cache Cargo
-        uses: actions/cache@v3
-        with:
-          path: /root/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build workspace
         run: cargo build --workspace
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --workspace --exclude bench
 
       - name: Benchmark
-        run: cargo bench --exclude bench 2>/dev/null || echo "Benchmark crate excluded from CI test suite"
+        continue-on-error: true
+        run: cargo bench --workspace --exclude bench
 
       - name: Package .deb
         run: |
-          # Create .deb package
-          apt-get update -qq && apt-get install -y -qq dpkg-dev 2>/dev/null
-          mkdir -p debian/DEBIAN debian/usr/bin debian/etc/apparmor.d
+          mkdir -p debian/usr/bin debian/etc/apparmor.d
           cp target/debug/browser debian/usr/bin/rustbrowser
           cp packaging/apparmor/rustbrowser debian/etc/apparmor.d/rustbrowser
-          cp debian/control debian/DEBIAN/control
-          echo "" >> debian/DEBIAN/control
-          dpkg-deb --build debian
-          mkdir -p github/workspaces/rustbrowser
-          cp debian.deb github/workspaces/rustbrowser/rustbrowser_0.1.1_amd64.deb
+          dpkg-deb --build debian rustbrowser_0.1.1_amd64.deb
 
-      - name: Sandbox Verification (informational)
-        run: |
-          echo "=========================================="
-          echo "Sandbox verification requires root:"
-          echo "1. sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser"
-          echo "2. sudo apparmor_parser -r /etc/apparmor.d/rustbrowser"
-          echo "3. chmod 4755 /usr/lib/chromium-browser/chrome-sandbox"
-          echo "4. Visit chrome://sandbox to verify"
-          echo "=========================================="
+      - name: Upload .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustbrowser-deb
+          path: rustbrowser_0.1.1_amd64.deb

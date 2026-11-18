@@ -675,3 +675,24 @@ mod tests {
         assert_eq!(m.get(cold).unwrap().snapshot.scroll, (0, 250));
     }
 }
+
+// Download state enum for tracking download progress
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadState {
+    InProgress,
+    Complete,
+    Cancelled,
+    Error,
+}
+
+// Download info tracked when a download starts
+
+#[derive(Clone, Debug)]
+pub struct DownloadInfo {
+    pub url: String,
+    pub suggested_filename: String,
+    pub total_bytes: u64,
+    pub current_bytes: u64,
+    pub state: DownloadState,
+}

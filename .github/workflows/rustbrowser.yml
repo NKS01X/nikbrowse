@@ -68,7 +68,7 @@ jobs:
           echo "" >> debian/DEBIAN/control
           dpkg-deb --build debian
           mkdir -p github/workspaces/rustbrowser
-          cp debian.deb github/workspaces/rustbrowser/rustbrowser_0.1.0_amd64.deb
+          cp debian.deb github/workspaces/rustbrowser/rustbrowser_0.1.1_amd64.deb
 
       - name: Sandbox Verification (informational)
         run: |

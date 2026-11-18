@@ -16,22 +16,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Cache CEF
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/cef
+          key: cef-156.6.0-linux
+
       - name: Setup CEF 156.6.0
         run: |
-          # CEF 156.6.0 is required for the browser to build.
-          # If CEF_PATH is not set, try default locations.
-          if [ -z "${CEF_PATH:-}" ]; then
-            CEF_PATH="$HOME/.local/share/cef/156.6.0"
-            if [ ! -d "$CEF_PATH" ]; then
-              CEF_PATH="/opt/cef"
-            fi
+          CEF_DIR="$HOME/.local/share/cef/156.6.0"
+          if [ ! -d "$CEF_DIR" ]; then
+            cargo install export-cef-dir
+            export-cef-dir --force "$CEF_DIR"
           fi
-          if [ ! -d "$CEF_PATH" ]; then
-            echo "CEF 156.6.0 not found at $CEF_PATH"
-            echo "To pass CI, set CEF_PATH=/opt/cef or download CEF 156.6.0 to $HOME/.local/share/cef/156.6.0"
-            echo "See: https://cef-sys.github.io/cef-rs/#/get-cef"
-            exit 1
-          fi
+          echo "CEF_PATH=$CEF_DIR" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$CEF_DIR:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Install Rust
         uses: actions-rs/toolchain@v1

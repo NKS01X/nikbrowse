@@ -696,3 +696,45 @@ pub struct DownloadInfo {
     pub current_bytes: u64,
     pub state: DownloadState,
 }
+
+// History entry
+#[derive(Clone, Debug)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub visited_at: u64,
+}
+
+// History management
+pub struct History {
+    entries: Vec<HistoryEntry>,
+    max_entries: usize,
+}
+
+impl History {
+    pub fn new(max_entries: usize) -> Self {
+        History {
+            entries: Vec::new(),
+            max_entries,
+        }
+    }
+
+    pub fn add(&mut self, entry: HistoryEntry) {
+        self.entries.push(entry);
+        if self.entries.len() > self.max_entries {
+            self.entries.remove(0);
+        }
+    }
+
+    pub fn get(&self, index: usize) -> Option<&HistoryEntry> {
+        self.entries.get(index)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}

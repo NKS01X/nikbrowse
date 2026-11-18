@@ -1,3 +1,5 @@
-# Personal-use build: tune for the build machine's CPU.
+# Portable release build: target x86-64-v2 (SSE4.2) for broad compatibility.
+# Do NOT use target-cpu=native — it produces binaries that crash on machines
+# without the CI runner's exact instruction set (AVX-512, etc.).
 [build]
-rustflags = ["-C", "target-cpu=native"]
+rustflags = ["-C", "target-cpu=x86-64-v2"]

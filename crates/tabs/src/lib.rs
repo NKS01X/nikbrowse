@@ -918,3 +918,155 @@ pub const DEFAULT_TAB_STYLE: TabStyle = TabStyle {
     closable: true,
     removable: false,
 };
+// Session Restore / History Feature
+// Saves previously opened tabs for later restore
+
+// Session data saved for tab restore functionality
+#[derive(Clone, Debug)]
+pub struct SessionData {
+    pub tab_id: TabId,
+    pub url: String,
+    pub title: String,
+    pub state: TabState,
+    pub pinned: bool,
+    pub audible: bool,
+    pub devtools_open: bool,
+    pub unsaved_form: bool,
+    pub last_active_ms: u64,
+}
+
+// Session manager configuration
+#[derive(Clone, Debug)]
+pub struct SessionConfig {
+    /// Maximum number of sessions to keep (0 = unlimited)
+    pub max_sessions: usize,
+    /// Whether to automatically save tabs
+    pub auto_save: bool,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        SessionConfig {
+            max_sessions: 50,
+            auto_save: true,
+        }
+    }
+}
+
+// Session manager for saving and restoring tab sessions
+pub struct SessionManager {
+    sessions: Vec<SessionData>,
+    config: SessionConfig,
+}
+
+impl SessionManager {
+    /// Create new session manager with configuration
+    pub fn new(config: SessionConfig) -> Self {
+        SessionManager {
+            sessions: Vec::new(),
+            config,
+        }
+    }
+
+    /// Default configuration (max 50 sessions, auto-save on)
+    pub fn default() -> Self {
+        Self::new(SessionConfig::default())
+    }
+
+    /// Save the current state of a tab for later restore
+    pub fn save_tab(&mut self, tab_id: TabId, state: TabState, url: &str, title: &str) {
+        // Check if we already have a session for this tab
+        if let Some(pos) = self.sessions.iter().position(|s| s.tab_id == tab_id) {
+            // Update existing session
+            self.sessions[pos].url = url.to_string();
+            self.sessions[pos].title = title.to_string();
+            self.sessions[pos].state = state;
+            self.sessions[pos].last_active_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+        } else if self.sessions.len() >= self.config.max_sessions && self.config.max_sessions > 0 {
+            // Remove oldest session and add new one
+            self.sessions.remove(0);
+            self.sessions.push(SessionData {
+                tab_id,
+                url: url.to_string(),
+                title: title.to_string(),
+                state,
+                pinned: !url.contains("about:blank"),
+                audible: false,
+                devtools_open: false,
+                unsaved_form: false,
+                last_active_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64,
+            });
+        } else {
+            // Add new session within limit
+            self.sessions.push(SessionData {
+                tab_id,
+                url: url.to_string(),
+                title: title.to_string(),
+                state,
+                pinned: !url.contains("about:blank"),
+                audible: false,
+                devtools_open: false,
+                unsaved_form: false,
+                last_active_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64,
+            });
+        }
+    }
+
+    /// Restore a tab session by index
+    pub fn restore_tab(&self, index: usize) -> Option<SessionData> {
+        self.sessions.get(index).cloned()
+    }
+
+    /// Get a session by index
+    pub fn get_session(&self, index: usize) -> Option<&SessionData> {
+        self.sessions.get(index)
+    }
+
+    /// Get the number of saved sessions
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Clear all saved sessions
+    pub fn clear(&mut self) {
+        self.sessions.clear();
+    }
+
+    /// Get all saved sessions
+    pub fn sessions(&self) -> &Vec<SessionData> {
+        &self.sessions
+    }
+
+    /// Set maximum number of sessions to keep
+    pub fn set_max_sessions(&mut self, max: usize) {
+        self.config.max_sessions = max;
+        // Trim if we now have more than the new max
+        while self.sessions.len() > max && max > 0 {
+            self.sessions.remove(0);
+        }
+    }
+
+    /// Get maximum number of sessions
+    pub fn max_sessions(&self) -> usize {
+        self.config.max_sessions
+    }
+
+    /// Whether auto-save is enabled
+    pub fn auto_save(&self) -> bool {
+        self.config.auto_save
+    }
+
+    /// Toggle auto-save
+    pub fn set_auto_save(&mut self, enable: bool) {
+        self.config.auto_save = enable;
+    }
+}

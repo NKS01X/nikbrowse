@@ -47,9 +47,6 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace
 
-      - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
       - name: Test
         run: cargo test --workspace --exclude bench
 

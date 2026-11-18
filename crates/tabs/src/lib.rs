@@ -738,3 +738,43 @@ impl History {
         self.entries.clear();
     }
 }
+// Bookmark entry
+#[derive(Clone, Debug)]
+pub struct Bookmark {
+    pub title: String,
+    pub url: String,
+    pub favicon: Option<String>,
+}
+
+// Bookmark manager
+pub struct Bookmarks {
+    bookmarks: Vec<Bookmark>,
+}
+
+impl Bookmarks {
+    pub fn new() -> Self {
+        Bookmarks {
+            bookmarks: Vec::new(),
+        }
+    }
+
+    pub fn add(&mut self, bookmark: Bookmark) {
+        self.bookmarks.push(bookmark);
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Bookmark> {
+        self.bookmarks.get(index)
+    }
+
+    pub fn len(&self) -> usize {
+        self.bookmarks.len()
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<Bookmark> {
+        Some(self.bookmarks.remove(index))
+    }
+
+    pub fn clear(&mut self) {
+        self.bookmarks.clear();
+    }
+}

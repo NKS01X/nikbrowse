@@ -6,45 +6,68 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CEF_VERSION: "156.6.0"
+
 jobs:
   clippy:
     name: Run Clippy Lints
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup CEF 156.6.0
+      - name: Install system libraries
         run: |
-          if [ -z "${CEF_PATH:-}" ]; then
-            echo "CEF_PATH is not set"
-            echo "Set CEF_PATH=/path/to/cef-156.6.0 or download CEF 156.6.0"
-            echo "See: https://cef-sys.github.io/cef-rs/#/get-cef"
-          fi
-          if [ ! -d "$CEF_PATH" ] && [ ! -d "$HOME/.local/share/cef/156.6.0" ]; then
-            echo "CEF not found at $CEF_PATH or $HOME/.local/share/cef/156.6.0"
-            echo "Set CEF_PATH or install CEF 156.6.0"
-            exit 1
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential pkg-config cmake ninja-build curl unzip \
+            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
+            libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 \
+            libgtk-3-dev libx11-dev libxcb1-dev libxi6 libxtst6
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
+          components: clippy
 
       - name: Cache Cargo
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
-          path: /root/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-clippy-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-clippy-${{ runner.os }}-
 
-      - name: Clippy Check
-        run: cargo clippy --workspace --exclude bench 2>&1 | tail -20
+      - name: Cache CEF
+        id: cef-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/cef
+          key: cef-${{ env.CEF_VERSION }}-linux
 
-      - name: Clippy Report
+      - name: Download CEF ${{ env.CEF_VERSION }}
+        if: steps.cef-cache.outputs.cache-hit != 'true'
         run: |
-          echo "=== Clippy Warnings ==="
-          cargo clippy --workspace --exclude bench 2>&1 | grep "warning:"
-          echo "=== End of Clippy Report ==="
+          cargo install export-cef-dir --version "=${CEF_VERSION}" --locked \
+            || cargo install export-cef-dir --locked
+          export-cef-dir --force "$HOME/.local/share/cef/${CEF_VERSION}"
+
+      - name: Set CEF environment
+        run: |
+          CEF_DIR="$HOME/.local/share/cef/${CEF_VERSION}"
+          test -d "$CEF_DIR" || { echo "CEF missing at $CEF_DIR"; exit 1; }
+          echo "CEF_PATH=$CEF_DIR" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$CEF_DIR:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Clippy report
+        run: cargo clippy --workspace --exclude bench --all-targets

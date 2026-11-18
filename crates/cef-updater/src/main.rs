@@ -53,7 +53,7 @@ struct ReleaseEntry {
 /// Download a file from URL to a local path.
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     let output = Command::new("curl")
-        .args(&["-L", "-f", "-o", dest.to_str().unwrap_or(""), url])
+        .args(["-L", "-f", "-o", dest.to_str().unwrap_or(""), url])
         .output()
         .map_err(|e| format!("curl spawning failed: {}", e))?;
     if !output.status.success() {
@@ -70,7 +70,6 @@ fn verify_sha1(path: &Path, expected: &str) -> Result<(), String> {
         .output()
         .map_err(|e| format!("sha1sum spawning failed: {}", e))?;
     let actual = String::from_utf8_lossy(&output.stdout)
-        .trim()
         .split_whitespace()
         .next()
         .ok_or("empty sha1sum output")?
@@ -153,7 +152,7 @@ fn main() {
                 std::process::exit(1);
             }
             let version = &args[2];
-            let version_dir = Path::new(CEF_ROOT).join(version);
+let _version_dir = Path::new(CEF_ROOT).join(version);
             let current_link = Path::new(CEF_ROOT).join("current");
 
             if let Ok(target) = current_link.read_link() {

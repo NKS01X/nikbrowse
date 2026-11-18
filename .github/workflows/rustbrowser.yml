@@ -18,10 +18,14 @@ jobs:
 
       - name: Install CEF
         run: |
-          # CEF is expected at $HOME/.local/share/cef/156.6.0
-          # If not present, the build will fail with a helpful message
-          if [ ! -d "$HOME/.local/share/cef/156.6.0" ]; then
-            echo "CEF not found at $HOME/.local/share/cef/156.6.0"
+          # CEF 156.6.0 is required. If CEF_PATH is not set, the build will fail
+          # with a helpful message. Set CEF_PATH to your CEF installation directory.
+          if [ -z "${CEF_PATH:-}" ]; then
+            echo "CEF_PATH is not set - see packaging/README.md for setup instructions"
+            echo "Alternatively, set CEF_PATH=/path/to/cef-156.6.0"
+          fi
+          if [ ! -d "$CEF_PATH" ] && [ ! -d "$HOME/.local/share/cef/156.6.0" ]; then
+            echo "CEF not found at $CEF_PATH or $HOME/.local/share/cef/156.6.0"
             echo "Set CEF_PATH or install CEF 156.6.0"
             exit 1
           fi
@@ -61,3 +65,13 @@ jobs:
           dpkg-deb --build debian
           mkdir -p github/workspaces/rustbrowser
           cp debian.deb github/workspaces/rustbrowser/rustbrowser_0.1.0_amd64.deb
+
+      - name: Sandbox Verification (informational)
+        run: |
+          echo "=========================================="
+          echo "Sandbox verification requires root:"
+          echo "1. sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser"
+          echo "2. sudo apparmor_parser -r /etc/apparmor.d/rustbrowser"
+          echo "3. chmod 4755 /usr/lib/chromium-browser/chrome-sandbox"
+          echo "4. Visit chrome://sandbox to verify"
+          echo "=========================================="

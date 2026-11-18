@@ -1,0 +1,50 @@
+name: Clippy Lint Check
+
+on:
+  push:
+    branches: [main, feature/*]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  clippy:
+    name: Run Clippy Lints
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup CEF 156.6.0
+        run: |
+          if [ -z "${CEF_PATH:-}" ]; then
+            echo "CEF_PATH is not set"
+            echo "Set CEF_PATH=/path/to/cef-156.6.0 or download CEF 156.6.0"
+            echo "See: https://cef-sys.github.io/cef-rs/#/get-cef"
+          fi
+          if [ ! -d "$CEF_PATH" ] && [ ! -d "$HOME/.local/share/cef/156.6.0" ]; then
+            echo "CEF not found at $CEF_PATH or $HOME/.local/share/cef/156.6.0"
+            echo "Set CEF_PATH or install CEF 156.6.0"
+            exit 1
+          fi
+
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v3
+        with:
+          path: /root/.cargo/registry
+          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Clippy Check
+        run: cargo clippy --workspace --exclude bench 2>&1 | tail -20
+
+      - name: Clippy Report
+        run: |
+          echo "=== Clippy Warnings ==="
+          cargo clippy --workspace --exclude bench 2>&1 | grep "warning:"
+          echo "=== End of Clippy Report ==="

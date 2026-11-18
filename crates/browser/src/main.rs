@@ -152,12 +152,14 @@ fn main() {
     let path = |p: &PathBuf| CefString::from(p.to_str().expect("non-UTF-8 path"));
 
     let mut settings = Settings {
-        size: std::mem::size_of::<Settings>(),
-        // Sandbox stays ON: never set this to 1.
-        no_sandbox: 0,
+        // `size` must match `sizeof(cef_settings_t)` (the C struct), not the
+        // Rust wrapper.  `Settings::default()` already sets this correctly, so
+        // we just override the fields we care about and inherit `size` from
+        // Default.
+        no_sandbox: 0,          // Sandbox stays ON: never set this to 1.
         root_cache_path: path(&profile_dir),
         cache_path: path(&profile_dir),
-        ..Default::default() // UNVERIFIED: Settings: Default
+        ..Default::default()
     };
 
     // Dev convenience: when CEF_PATH is set, use its resources directly.

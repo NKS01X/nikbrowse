@@ -5,6 +5,11 @@ All notable changes to RustBrowser will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [0.1.5] - 2026-11-19
+
+### Fixed
+- **CEF Settings ABI Initialization**: Fixed CEF `Settings` initialization in `crates/browser/src/main.rs`. Using `std::mem::size_of::<Settings>()` passed the size of the Rust wrapper struct instead of the C ABI struct `_cef_settings_t`, causing CEF to terminate immediately upon launch. Inherit `size` from `Settings::default()` (`std::mem::size_of::<_cef_settings_t>()`).
+
 ## [0.1.1] - 2026-11-18
 
 ### Added

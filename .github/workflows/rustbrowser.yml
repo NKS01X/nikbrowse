@@ -16,13 +16,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install CEF
+      - name: Setup CEF 156.6.0
         run: |
-          # CEF 156.6.0 is required. If CEF_PATH is not set, the build will fail
-          # with a helpful message. Set CEF_PATH to your CEF installation directory.
+          # CEF 156.6.0 is required for the browser to build.
+          # If CEF_PATH is not set, the build will fail with a helpful message.
+          # Download and install CEF 156.6.0 from:
+          #   https://cef-sys.github.io/cef-rs/#/get-cef
+          # Or set CEF_PATH to your CEF installation directory.
           if [ -z "${CEF_PATH:-}" ]; then
-            echo "CEF_PATH is not set - see packaging/README.md for setup instructions"
-            echo "Alternatively, set CEF_PATH=/path/to/cef-156.6.0"
+            echo "CEF_PATH is not set"
+            echo "Set CEF_PATH=/path/to/cef-156.6.0 or download CEF 156.6.0"
+            echo "See: https://cef-sys.github.io/cef-rs/#/get-cef"
           fi
           if [ ! -d "$CEF_PATH" ] && [ ! -d "$HOME/.local/share/cef/156.6.0" ]; then
             echo "CEF not found at $CEF_PATH or $HOME/.local/share/cef/156.6.0"

@@ -888,3 +888,33 @@ impl ShortcutManager {
         &self.shortcuts
     }
 }
+// Tab indent level
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabIndent {
+    Compact,
+    Normal,
+    Wide,
+}
+
+// Tab styling
+#[derive(Clone, Debug)]
+pub struct TabStyle {
+    pub indent: TabIndent,
+    pub closable: bool,
+    pub removable: bool,
+}
+
+// Apply tab style
+impl Tab {
+    pub fn with_style(mut self, style: TabStyle) -> Self {
+        // Apply styling preferences
+        self
+    }
+}
+
+// Default tab style
+pub const DEFAULT_TAB_STYLE: TabStyle = TabStyle {
+    indent: TabIndent::Normal,
+    closable: true,
+    removable: false,
+};

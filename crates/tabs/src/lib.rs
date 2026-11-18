@@ -778,3 +778,113 @@ impl Bookmarks {
         self.bookmarks.clear();
     }
 }
+// Keyboard shortcut modifier
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Modifier {
+    Shift,
+    Ctrl,
+    Alt,
+    Meta,
+}
+
+// Keyboard shortcut definition
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Shortcut {
+    pub modifier: Modifier,
+    pub key: KeyCode,
+}
+
+// Key codes for shortcuts
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyCode {
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    Tab,
+    Return,
+    Escape,
+    Backspace,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    Num0,
+    Num1,
+    Num2,
+    Num3,
+    Num4,
+    Num5,
+    Num6,
+    Num7,
+    Num8,
+    Num9,
+}
+
+// Shortcut manager
+pub struct ShortcutManager {
+    shortcuts: Vec<Shortcut>,
+    handlers: HashMap<Shortcut, Box<dyn Fn() + Send + Sync>>,
+}
+
+impl ShortcutManager {
+    pub fn new() -> Self {
+        ShortcutManager {
+            shortcuts: Vec::new(),
+            handlers: HashMap::new(),
+        }
+    }
+
+    pub fn register(&mut self, shortcut: Shortcut, handler: Box<dyn Fn() + Send + Sync>) {
+        self.shortcuts.push(shortcut);
+        self.handlers.insert(shortcut, handler);
+    }
+
+    pub fn trigger(&self, shortcut: &Shortcut) -> Option<&Box<dyn Fn() + Send + Sync>> {
+        self.handlers.get(shortcut)
+    }
+
+    pub fn list(&self) -> &Vec<Shortcut> {
+        &self.shortcuts
+    }
+}

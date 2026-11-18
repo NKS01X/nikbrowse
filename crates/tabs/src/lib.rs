@@ -734,6 +734,10 @@ impl History {
         self.entries.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -770,6 +774,10 @@ impl Bookmarks {
         self.bookmarks.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.bookmarks.is_empty()
+    }
+
     pub fn remove(&mut self, index: usize) -> Option<Bookmark> {
         Some(self.bookmarks.remove(index))
     }
@@ -778,6 +786,13 @@ impl Bookmarks {
         self.bookmarks.clear();
     }
 }
+
+impl Default for Bookmarks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // Keyboard shortcut modifier
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Modifier {
@@ -880,14 +895,21 @@ impl ShortcutManager {
         self.handlers.insert(shortcut, handler);
     }
 
-    pub fn trigger(&self, shortcut: &Shortcut) -> Option<&Box<dyn Fn() + Send + Sync>> {
-        self.handlers.get(shortcut)
+    pub fn trigger(&self, shortcut: &Shortcut) -> Option<&(dyn Fn() + Send + Sync)> {
+        self.handlers.get(shortcut).map(|b| b.as_ref())
     }
 
     pub fn list(&self) -> &Vec<Shortcut> {
         &self.shortcuts
     }
 }
+
+impl Default for ShortcutManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // Tab indent level
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabIndent {
@@ -906,7 +928,7 @@ pub struct TabStyle {
 
 // Apply tab style
 impl Tab {
-    pub fn with_style(mut self, style: TabStyle) -> Self {
+    pub fn with_style(self, _style: TabStyle) -> Self {
         // Apply styling preferences
         self
     }
@@ -966,11 +988,6 @@ impl SessionManager {
             sessions: Vec::new(),
             config,
         }
-    }
-
-    /// Default configuration (max 50 sessions, auto-save on)
-    pub fn default() -> Self {
-        Self::new(SessionConfig::default())
     }
 
     /// Save the current state of a tab for later restore
@@ -1036,6 +1053,11 @@ impl SessionManager {
         self.sessions.len()
     }
 
+    /// Whether there are no saved sessions
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+
     /// Clear all saved sessions
     pub fn clear(&mut self) {
         self.sessions.clear();
@@ -1068,5 +1090,11 @@ impl SessionManager {
     /// Toggle auto-save
     pub fn set_auto_save(&mut self, enable: bool) {
         self.config.auto_save = enable;
+    }
+}
+
+impl Default for SessionManager {
+    fn default() -> Self {
+        Self::new(SessionConfig::default())
     }
 }

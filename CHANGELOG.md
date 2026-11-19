@@ -5,6 +5,30 @@ All notable changes to RustBrowser will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [0.1.8] - 2026-11-19
+
+### Fixed
+- **Second launch no longer panics**: when another instance already owns the profile, Chromium forwards the URL to it and `cef::initialize` returns 0. This is now detected via `SingletonLock` and the process exits 0 with a message. Genuine initialization failures exit 1 with a clear error instead of an assertion panic.
+
+### Changed
+- **Start page**: launching without a URL now opens a built-in dark start page (a `data:` URL with a DuckDuckGo search form) instead of an empty `about:blank`.
+
+## [0.1.7] - 2026-11-19
+
+### Fixed
+- **netfilter (critical)**: removed a guaranteed panic in the `should_block` fallback; it now returns `false` on an unparseable URL.
+- **cef-updater (high)**: replaced the broken SHA1 verification with SHA256.
+- **cef-updater (medium)**: fixed a shell injection in extraction by replacing `bash -c "tar ..."` with `Command::new("tar").args([...])`.
+- Additional fixes in the `tabs` and `browser` crates.
+
+### Added
+- `scripts/update.sh` for easier version upgrades.
+
+## [0.1.6] - 2026-11-18
+
+### Fixed
+- **Portable release binaries**: build with `x86-64-v2` instead of `target-cpu=native`. Native compiled for the CI runner's CPU and caused SIGILL on machines without the same instruction set.
+
 ## [0.1.5] - 2026-11-19
 
 ### Fixed

@@ -4,8 +4,10 @@
 //! no scheme handler, no files on disk and no network. The only link out is a
 //! plain search form that submits to DuckDuckGo.
 
-/// Search endpoint the start page form submits to.
-pub const SEARCH_ACTION: &str = "https://duckduckgo.com/";
+/// Search endpoint the start page form submits to (kept in sync with the HTML
+/// below by a unit test).
+#[cfg(test)]
+const SEARCH_ACTION: &str = "https://duckduckgo.com/";
 
 const START_HTML: &str = r##"<!doctype html>
 <html lang="en">
@@ -105,6 +107,9 @@ mod tests {
     #[test]
     fn search_form_matches_constant() {
         assert!(START_HTML.contains(&format!("action=\"{SEARCH_ACTION}\"")));
-        assert!(START_HTML.contains(&format!("form-action {}", SEARCH_ACTION.trim_end_matches('/'))));
+        assert!(START_HTML.contains(&format!(
+            "form-action {}",
+            SEARCH_ACTION.trim_end_matches('/')
+        )));
     }
 }

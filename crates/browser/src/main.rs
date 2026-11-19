@@ -4,6 +4,8 @@
 //! Lines marked `UNVERIFIED` are the ones most likely to need a fix.
 
 mod profile;
+mod singleton;
+mod startpage;
 mod switches;
 
 use cef::*;
@@ -11,12 +13,12 @@ use std::path::PathBuf;
 
 // ----------------------------------------------------------- startup url ---
 
-/// First non-flag CLI argument, else `about:blank`.
+/// First non-flag CLI argument, else the built-in start page.
 fn start_url() -> String {
     std::env::args()
         .skip(1)
         .find(|a| !a.starts_with('-'))
-        .unwrap_or_else(|| "about:blank".to_string())
+        .unwrap_or_else(startpage::data_url)
 }
 
 // ---------------------------------------------------------------- app ------
@@ -174,7 +176,20 @@ fn main() {
         Some(&mut app),
         std::ptr::null_mut(),
     );
-    assert_eq!(ok, 1, "cef initialize failed");
+    if ok != 1 {
+        // Chromium hands the command line (and URL) to the already-running
+        // instance and makes `initialize` return 0 here. That is expected, so
+        // exit cleanly instead of panicking.
+        if singleton::another_instance_running(&profile_dir) {
+            eprintln!("NikBrowse is already running; the request was sent to the existing window.");
+            std::process::exit(0);
+        }
+        eprintln!(
+            "error: CEF failed to initialize (profile: {}). Run with RUST_BACKTRACE=1 or check that CEF_PATH points at a complete CEF distribution.",
+            profile_dir.display()
+        );
+        std::process::exit(1);
+    }
 
     run_message_loop();
     shutdown();

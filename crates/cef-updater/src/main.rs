@@ -1,7 +1,7 @@
 //! M6: CEF updater for security patches.
 //! Handles:
 //! - Index JSON download from CEF release assets
-//! - SHA1 verification of CEF binaries
+//! - SHA256 verification of CEF binaries
 //! - Versioned install (symlink switch for rollback)
 //! - Command-line driven, no GUI
 
@@ -13,9 +13,13 @@ use std::path::Path;
 use std::process::Command;
 
 const CEF_ROOT: &str = "/opt/cef";
+
+/// CEF release index URL — replace with the real endpoint before shipping.
+#[allow(dead_code)]
 const CEF_INDEX_URL: &str = "https://cef-builds.example.com/index.json";
 
 /// Parse the CEF release index JSON.
+#[allow(dead_code)]
 fn parse_index(json: &str) -> Result<HashMap<String, ReleaseEntry>, String> {
     let parsed: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {}", e))?;
     let releases = parsed
@@ -28,17 +32,17 @@ fn parse_index(json: &str) -> Result<HashMap<String, ReleaseEntry>, String> {
             .and_then(|v| v.as_str())
             .ok_or("release missing version")?
             .to_string();
-        let sha1 = release
-            .get("sha1")
+        let sha256 = release
+            .get("sha256")
             .and_then(|v| v.as_str())
-            .ok_or("release missing sha1")?
+            .ok_or("release missing sha256")?
             .to_string();
         let url = release
             .get("url")
             .and_then(|v| v.as_str())
             .ok_or("release missing url")?
             .to_string();
-        entries.insert(version.clone(), ReleaseEntry { version: version.clone(), sha1: sha1.clone(), url: url.clone() });
+        entries.insert(version.clone(), ReleaseEntry { version: version.clone(), sha256, url });
     }
     Ok(entries)
 }
@@ -46,14 +50,17 @@ fn parse_index(json: &str) -> Result<HashMap<String, ReleaseEntry>, String> {
 /// A CEF release entry from the index JSON.
 struct ReleaseEntry {
     version: String,
-    sha1: String,
+    sha256: String,
     url: String,
 }
 
 /// Download a file from URL to a local path.
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    let dest_str = dest
+        .to_str()
+        .ok_or_else(|| format!("destination path is not valid UTF-8: {}", dest.display()))?;
     let output = Command::new("curl")
-        .args(["-L", "-f", "-o", dest.to_str().unwrap_or(""), url])
+        .args(["-L", "-f", "-o", dest_str, url])
         .output()
         .map_err(|e| format!("curl spawning failed: {}", e))?;
     if !output.status.success() {
@@ -63,19 +70,19 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Verify SHA1 checksum of a file.
-fn verify_sha1(path: &Path, expected: &str) -> Result<(), String> {
-    let output = Command::new("sha1sum")
+/// Verify SHA256 checksum of a file.
+fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
+    let output = Command::new("sha256sum")
         .arg(path)
         .output()
-        .map_err(|e| format!("sha1sum spawning failed: {}", e))?;
+        .map_err(|e| format!("sha256sum spawning failed: {}", e))?;
     let actual = String::from_utf8_lossy(&output.stdout)
         .split_whitespace()
         .next()
-        .ok_or("empty sha1sum output")?
+        .ok_or("empty sha256sum output")?
         .to_string();
     if actual != expected {
-        return Err(format!("SHA1 mismatch: expected {}, got {}", expected, actual));
+        return Err(format!("SHA256 mismatch: expected {}, got {}", expected, actual));
     }
     Ok(())
 }
@@ -92,15 +99,19 @@ fn install_version(version: &str, entry: &ReleaseEntry) -> Result<(), String> {
     let tarball_path = version_dir.join(format!("cef-{}.tar.bz2", version));
     download_file(&entry.url, &tarball_path)?;
 
-    // Verify SHA1
-    verify_sha1(&tarball_path, &entry.sha1)?;
+    // Verify SHA256
+    verify_sha256(&tarball_path, &entry.sha256)?;
 
-    // Extract (using tar)
-    let extract_dir = version_dir.parent().unwrap_or_else(|| Path::new(CEF_ROOT));
-    let extract_cmd = format!("tar -xjf {} -C {}", tarball_path.display(), extract_dir.display());
-    let status = Command::new("bash")
-        .arg("-c")
-        .arg(&extract_cmd)
+    // Extract using tar directly — no shell, no injection risk.
+    let tarball_str = tarball_path
+        .to_str()
+        .ok_or_else(|| "tarball path is not valid UTF-8".to_string())?;
+    let extract_dir = version_dir.parent().unwrap_or(Path::new(CEF_ROOT));
+    let extract_str = extract_dir
+        .to_str()
+        .ok_or_else(|| "extract dir path is not valid UTF-8".to_string())?;
+    let status = Command::new("tar")
+        .args(["-xjf", tarball_str, "-C", extract_str])
         .status()
         .map_err(|e| format!("tar spawning failed: {}", e))?;
     if !status.success() {
@@ -108,7 +119,6 @@ fn install_version(version: &str, entry: &ReleaseEntry) -> Result<(), String> {
     }
 
     // Switch symlink atomically
-    // Remove old symlink if exists
     if current_link.exists() || current_link.symlink_metadata().is_ok() {
         let _ = fs::remove_file(&current_link);
     }
@@ -121,7 +131,10 @@ fn install_version(version: &str, entry: &ReleaseEntry) -> Result<(), String> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: cef-updater <install|list|verify> [version]");
+        eprintln!("Usage: cef-updater <install|list|verify> [args...]");
+        eprintln!("  install <version> <url> <sha256>  Download, verify, and install a CEF version");
+        eprintln!("  list                               List installed CEF versions");
+        eprintln!("  verify <version>                   Show current symlink target");
         std::process::exit(1);
     }
 
@@ -129,12 +142,25 @@ fn main() {
 
     match command.as_str() {
         "install" => {
-            if args.len() < 3 {
-                eprintln!("Usage: cef-updater install <version>");
+            if args.len() < 5 {
+                eprintln!("Usage: cef-updater install <version> <url> <sha256>");
                 std::process::exit(1);
             }
             let version = &args[2];
-            eprintln!("Installing CEF version {} (placeholder - needs index JSON)", version);
+            let url = &args[3];
+            let sha256 = &args[4];
+            let entry = ReleaseEntry {
+                version: version.clone(),
+                sha256: sha256.clone(),
+                url: url.clone(),
+            };
+            match install_version(version, &entry) {
+                Ok(()) => eprintln!("CEF {} installed successfully.", version),
+                Err(e) => {
+                    eprintln!("install failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
         }
         "list" => {
             if let Ok(entries) = fs::read_dir(CEF_ROOT) {
@@ -152,7 +178,7 @@ fn main() {
                 std::process::exit(1);
             }
             let version = &args[2];
-let _version_dir = Path::new(CEF_ROOT).join(version);
+            let _version_dir = Path::new(CEF_ROOT).join(version);
             let current_link = Path::new(CEF_ROOT).join("current");
 
             if let Ok(target) = current_link.read_link() {

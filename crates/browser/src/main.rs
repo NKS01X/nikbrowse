@@ -32,7 +32,7 @@ wrap_app! {
         ) {
             let Some(cl) = command_line else { return };
             for name in switches::BASE {
-                debug_assert!(!switches::is_forbidden(name));
+                assert!(!switches::is_forbidden(name), "forbidden switch in BASE: {}", name);
                 cl.append_switch(Some(&CefString::from(*name)));
             }
         }

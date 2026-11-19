@@ -25,15 +25,18 @@ impl Netfilter {
     ///
     /// # Arguments
     /// * `url` - The full URL of the request
-    /// * `resource_type` - The CEF resource type (mapped to adblock ResourceType)
+    /// * `resource_type` - The CEF resource type (currently unused; mapped to "other")
+    ///
+    /// # Note
+    /// `ResourceType` from `adblock::resources` covers redirect resource types, not
+    /// network request types. A TODO remains to define a proper CEF→adblock type
+    /// mapping (e.g. "script", "image", "stylesheet") for more precise blocking.
     pub fn should_block(&self, url: &str, _resource_type: ResourceType) -> bool {
-        let request = Request::new(url, url, "document", "").unwrap_or_else(|_| {
-            // Fallback: create request with document type
-            let _ = "document"; // suppress unused warning
-            // Use a simple approach: just create the engine with the filter and
-            // check with a basic request type
-            Request::new(url, url, "document", "").unwrap()
-        });
+        // TODO: map CEF resource types to adblock request type strings.
+        let request = match Request::new(url, url, "other", "") {
+            Ok(r) => r,
+            Err(_) => return false, // Unparseable URL: allow by default to avoid false positives.
+        };
         self.engine.check_network_request(&request).should_block()
     }
 }

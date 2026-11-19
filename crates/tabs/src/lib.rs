@@ -9,7 +9,7 @@
 
 pub mod pressure;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(pub u64);
@@ -705,24 +705,24 @@ pub struct HistoryEntry {
     pub visited_at: u64,
 }
 
-// History management
+// History management — uses VecDeque for O(1) eviction of the oldest entry.
 pub struct History {
-    entries: Vec<HistoryEntry>,
+    entries: VecDeque<HistoryEntry>,
     max_entries: usize,
 }
 
 impl History {
     pub fn new(max_entries: usize) -> Self {
         History {
-            entries: Vec::new(),
+            entries: VecDeque::new(),
             max_entries,
         }
     }
 
     pub fn add(&mut self, entry: HistoryEntry) {
-        self.entries.push(entry);
+        self.entries.push_back(entry);
         if self.entries.len() > self.max_entries {
-            self.entries.remove(0);
+            self.entries.pop_front();
         }
     }
 
@@ -899,7 +899,7 @@ impl ShortcutManager {
         self.handlers.get(shortcut).map(|b| b.as_ref())
     }
 
-    pub fn list(&self) -> &Vec<Shortcut> {
+    pub fn list(&self) -> &[Shortcut] {
         &self.shortcuts
     }
 }
@@ -1000,7 +1000,7 @@ impl SessionManager {
             self.sessions[pos].state = state;
             self.sessions[pos].last_active_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_millis() as u64;
         } else if self.sessions.len() >= self.config.max_sessions && self.config.max_sessions > 0 {
             // Remove oldest session and add new one
@@ -1010,13 +1010,13 @@ impl SessionManager {
                 url: url.to_string(),
                 title: title.to_string(),
                 state,
-                pinned: !url.contains("about:blank"),
+                pinned: false,
                 audible: false,
                 devtools_open: false,
                 unsaved_form: false,
                 last_active_ms: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
+                    .unwrap_or_default()
                     .as_millis() as u64,
             });
         } else {
@@ -1026,13 +1026,13 @@ impl SessionManager {
                 url: url.to_string(),
                 title: title.to_string(),
                 state,
-                pinned: !url.contains("about:blank"),
+                pinned: false,
                 audible: false,
                 devtools_open: false,
                 unsaved_form: false,
                 last_active_ms: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
+                    .unwrap_or_default()
                     .as_millis() as u64,
             });
         }
@@ -1064,16 +1064,16 @@ impl SessionManager {
     }
 
     /// Get all saved sessions
-    pub fn sessions(&self) -> &Vec<SessionData> {
+    pub fn sessions(&self) -> &[SessionData] {
         &self.sessions
     }
 
     /// Set maximum number of sessions to keep
     pub fn set_max_sessions(&mut self, max: usize) {
         self.config.max_sessions = max;
-        // Trim if we now have more than the new max
-        while self.sessions.len() > max && max > 0 {
-            self.sessions.remove(0);
+        // Trim oldest entries if we now exceed the new max
+        if max > 0 && self.sessions.len() > max {
+            self.sessions.drain(0..self.sessions.len() - max);
         }
     }
 

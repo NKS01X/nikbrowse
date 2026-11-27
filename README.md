@@ -12,7 +12,7 @@
 
 A personal-use native desktop browser for Ubuntu 24.04, written entirely in Rust on top of prebuilt CEF (via `cef` 156.6.0 from cef-rs). Chromium is not forked or compiled.
 
-Status: **M1 in progress** (window code written, awaiting first compile and sandbox verification).
+Status: **early alpha.** The window opens a single page (the built-in start page, or the URL you pass). There is no address bar, tab strip or toolbar yet: the tab manager, history, bookmarks and downloads exist as libraries but are not wired into the window. The UI is being built in stages; see `CHANGELOG.md`.
 
 ## UI toolkit choice
 
@@ -52,11 +52,13 @@ sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser
 sudo apparmor_parser -r /etc/apparmor.d/rustbrowser
 ```
 
-Run (pass a URL as the only argument, default `about:blank`):
+Run (pass a URL as the only argument; with none, the built-in start page opens):
 
 ```bash
 LD_LIBRARY_PATH="$CEF_PATH" ./target/debug/browser chrome://sandbox
 ```
+
+Only one instance runs per profile (`~/.local/share/rustbrowser/profile`). Launching again hands the URL to the running window and exits.
 
 The sandbox is never disabled: `no_sandbox` is 0, and `switches.rs` lists flags (`--no-sandbox` etc.) that must never be passed, covered by a unit test.
 

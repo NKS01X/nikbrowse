@@ -352,8 +352,10 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── insight panel ───────────────────────── */
   function updatePulse() {
+    const nb = window.NativeBridge;
+    const nativeStats = (nb && nb.available) ? nb.lastStats : null;
     const stats = store.state.settings.trackerStats;
-    const total = store.state.settings.sessionBlocked;
+    const total = nativeStats ? nativeStats.blocked : store.state.settings.sessionBlocked;
     $("#tbBlockedCount").textContent = String(total);
     $("#pulseTotal").textContent = String(total);
     const rows = [
@@ -573,14 +575,21 @@ window.NB = window.NB || {};
       setStatus("Surface loaded");
     });
 
-    $("#winMin").addEventListener("click", () => toast("Minimise lives in the native window frame — this preview stays put"));
-    $("#winClose").addEventListener("click", () => toast("Close is handled by the native CEF window (try Alt+F4 in the real build)"));
-    $("#winMax").addEventListener("click", async () => {
-      try {
-        if (document.fullscreenElement) await document.exitFullscreen();
-        else await document.documentElement.requestFullscreen();
-      } catch { toast("Fullscreen not available in this context"); }
-    });
+    if (window.NativeBridge && window.NativeBridge.available) {
+      const nbInvoke = (cmd) => () => window.NativeBridge.invoke(cmd).catch(() => toast("Native bridge error"));
+      $("#winMin").addEventListener("click", nbInvoke("window.minimize"));
+      $("#winClose").addEventListener("click", nbInvoke("window.close"));
+      $("#winMax").addEventListener("click", nbInvoke("window.toggle_maximize"));
+    } else {
+      $("#winMin").addEventListener("click", () => toast("Minimise lives in the native window frame — this preview stays put"));
+      $("#winClose").addEventListener("click", () => toast("Close is handled by the native CEF window (try Alt+F4 in the real build)"));
+      $("#winMax").addEventListener("click", async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await document.documentElement.requestFullscreen();
+        } catch { toast("Fullscreen not available in this context"); }
+      });
+    }
 
     /* find bar */
     $("#findInput").addEventListener("input", () => runFind(false));
@@ -679,6 +688,9 @@ window.NB = window.NB || {};
     renderAll();
     setInterval(tickClock, 1000);
     tickClock();
+
+    /* native bridge: repaint counters when fresh shell stats arrive */
+    window.addEventListener("deck:native-stats", updatePulse);
 
     /* startup policy */
     const startup = store.state.settings.startup;

@@ -13,8 +13,10 @@
 mod blocking;
 mod client;
 mod downloads;
+mod ipc;
 mod journal;
 mod profile;
+mod render;
 mod singleton;
 mod startpage;
 mod switches;
@@ -48,6 +50,21 @@ fn home_url() -> String {
 ///   2. `<exe_dir>/frontend` and `<exe_dir>/../share/nikbrowse/frontend`
 ///   3. `<cwd>/frontend` and `<cwd>/../frontend` (cargo run / repo root)
 fn default_frontend_url() -> Option<String> {
+    let index = frontend_dir()?.join("index.html");
+    let canonical = index.canonicalize().unwrap_or(index);
+    Some(format!("file://{}", canonical.display()))
+}
+
+/// `file://<frontend-dir>/` prefix — used by the renderer-side IPC bridge to
+/// recognize Deck frames (and only those) for `window.nikbrowse` injection.
+pub fn frontend_url_prefix() -> Option<String> {
+    let dir = frontend_dir()?;
+    let canonical = dir.canonicalize().unwrap_or(dir);
+    Some(format!("file://{}/", canonical.display()))
+}
+
+/// First directory in the search order that contains an `index.html`.
+fn frontend_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Some(dir) = std::env::var_os("NIKBROWSE_FRONTEND_DIR") {
@@ -64,14 +81,9 @@ fn default_frontend_url() -> Option<String> {
         candidates.push(cwd.join("../frontend"));
     }
 
-    for dir in candidates {
-        let index = dir.join("index.html");
-        if index.is_file() {
-            let canonical = index.canonicalize().unwrap_or(index);
-            return Some(format!("file://{}", canonical.display()));
-        }
-    }
-    None
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("index.html").is_file())
 }
 
 // ---------------------------------------------------------------- app ------
@@ -97,6 +109,12 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(BrowserProcessCallbacks::new(self.profile_dir.clone()))
         }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            // Runs in renderer subprocesses (same binary via execute_process);
+            // injects window.nikbrowse into Deck frames only.
+            Some(render::DeckRenderHandler::new())
+        }
     }
 }
 
@@ -117,7 +135,8 @@ wrap_browser_process_handler! {
 
             let host = tabhost::TabHost::new(filter, self.profile_dir.clone(), home_url());
             tabhost::install(&host);
-            tabhost::TabHost::open(&host, &start_url());
+            let url = start_url();
+            host.borrow_mut().open_tab(&url);
             tabhost::spawn_maintenance_timer();
 
             let mut window_delegate = tabhost::MainWindowDelegate::new(host);

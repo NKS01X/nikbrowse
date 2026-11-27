@@ -68,10 +68,17 @@ real-vs-simulated honesty ledger.
   `history.jsonl`, `bookmarks.jsonl`, `downloads.jsonl`). Downloads are real:
   files land in `$XDG_DOWNLOAD_DIR`/`~/Downloads` with sanitized,
   de-duplicated names.
+- **Deck bridge (IPC)**: Deck frames get `window.nikbrowse.invoke(cmd, args)`
+  (Promise-based), carried by CEF process messages to the shell. Commands
+  v1: `ping`, `stats`, `tab.list`/`new`/`activate`/`close`, `bookmark.add`,
+  `records.tail`, `window.minimize`/`toggle_maximize`/`close`. The Deck's
+  blocked counter and title-bar window controls are real when running
+  natively.
 
-Not yet (by design): Deck↔native IPC (the Deck's streams/counters are still
-its own preview state), a `nimrod://` scheme handler, popup/devtools windows,
-per-tab back/forward buttons in native chrome.
+Not yet (by design): browser→Deck push events (the Deck polls for now),
+per-stream BrowserViews driven by the Deck (streams ≠ native tabs until
+then), a `nimrod://` scheme handler (the Deck loads via `file://`),
+popup/devtools windows, per-tab back/forward buttons in native chrome.
 
 ## Build and run (Ubuntu 24.04, X11 or Wayland)
 

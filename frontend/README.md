@@ -108,8 +108,9 @@ Still follow-ups (not yet implemented, by design):
 
 1. a registered `nimrod://` scheme handler serving these pages from memory/embedded assets,
 2. more of the IPC bridge (`js/native.js` ↔ `window.nikbrowse` exists for
-   stats, tab and window commands): browser→Deck push events, live blocking
-   stats per page, and native tab control so Deck streams == native tabs,
+   stats, tab and window commands, and `tabs` push events keep a live
+   `NativeBridge.nativeTabs` mirror): persistent stream ↔ native-tab mapping
+   so Deck streams == native tabs, and live per-page blocking stats,
 3. packaging the deck into `.deb` under `/usr/share/nikbrowse/frontend`,
 4. per-stream BrowserViews driven *by the Deck* once tab events exist (today the
    Deck's own web surface is still a sandboxed iframe with the X-Frame-Options

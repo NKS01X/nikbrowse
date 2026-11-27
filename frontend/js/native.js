@@ -20,9 +20,15 @@
   const NativeBridge = {
     available: !!native,
     lastStats: null,
+    /** Live mirror of the shell's tabs: [{id,url,title,state,active}]. */
+    nativeTabs: null,
     invoke(cmd, args) {
       if (!native) return Promise.reject(new Error("native bridge unavailable"));
       return window.nikbrowse.invoke(cmd, args || {});
+    },
+    /** Subscribe to shell push events: f(name, payload). */
+    onEvent(f) {
+      if (native) window.nikbrowse.onEvent(f);
     },
   };
   window.NativeBridge = NativeBridge;
@@ -47,4 +53,15 @@
   }
   poll();
   setInterval(poll, 5000);
+
+  /* Native tab mirror: full snapshot pushed on every tab change. */
+  function adoptTabSnapshot(payload) {
+    if (!payload || !Array.isArray(payload.tabs)) return;
+    NativeBridge.nativeTabs = payload.tabs;
+    window.dispatchEvent(new CustomEvent("deck:native-tabs"));
+  }
+  NativeBridge.onEvent((name, payload) => {
+    if (name === "tabs") adoptTabSnapshot(payload);
+  });
+  NativeBridge.invoke("tab.list").then(adoptTabSnapshot).catch(() => {});
 })();

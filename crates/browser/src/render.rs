@@ -32,13 +32,18 @@ const SEND_FN: &str = "__nikbrowseSend";
 const BOOTSTRAP_JS: &str = r#"
 (function () {
   if (window.nikbrowse) return;
-  var pending = {}, nextId = 1;
+  var pending = {}, nextId = 1, eventSubs = [];
   window.__nikbrowseReply = function (id, ok, payload) {
     var cb = pending[id];
     if (!cb) return;
     delete pending[id];
     if (ok) cb.resolve(payload);
     else cb.reject(new Error((payload && payload.error) || "native error"));
+  };
+  window.__nikbrowseEvent = function (name, payload) {
+    for (var i = 0; i < eventSubs.length; i++) {
+      try { eventSubs[i](name, payload); } catch (e) {}
+    }
   };
   window.nikbrowse = {
     available: true,
@@ -53,7 +58,8 @@ const BOOTSTRAP_JS: &str = r#"
           reject(e);
         }
       });
-    }
+    },
+    onEvent: function (f) { eventSubs.push(f); }
   };
   window.dispatchEvent(new Event("nikbrowse-ready"));
 })();
@@ -159,20 +165,30 @@ wrap_render_process_handler! {
                 return 0;
             }
             let Some(message) = message else { return 0 };
-            if CefString::from(&message.name()).to_string() != ipc::MSG_REPLY {
-                return 0;
-            }
+            let name = CefString::from(&message.name()).to_string();
             let Some(list) = message.argument_list() else { return 0 };
-            let id = list.int(0);
-            let ok = list.bool(1) == 1;
-            let payload = CefString::from(&list.string(2)).to_string();
+
+            // Payloads are JSON built by the browser process: embed raw so
+            // the eval'd expression parses them natively.
+            let code = if name == ipc::MSG_REPLY {
+                let id = list.int(0);
+                let ok = list.bool(1) == 1;
+                let payload = CefString::from(&list.string(2)).to_string();
+                format!(
+                    "window.__nikbrowseReply && window.__nikbrowseReply({id},{ok},{payload})"
+                )
+            } else if name == ipc::MSG_EVENT {
+                let event = CefString::from(&list.string(0)).to_string();
+                let payload = CefString::from(&list.string(1)).to_string();
+                format!(
+                    "window.__nikbrowseEvent && window.__nikbrowseEvent(\"{event}\",{payload})"
+                )
+            } else {
+                return 0;
+            };
+
             let Some(frame) = frame else { return 0 };
             let Some(context) = frame.v8_context() else { return 0 };
-
-            // Payload is JSON built by the browser process: embed raw.
-            let code = format!(
-                "window.__nikbrowseReply && window.__nikbrowseReply({id},{ok},{payload})"
-            );
             context.enter();
             context.eval(Some(&CefString::from(code.as_str())), None, 0, None, None);
             context.exit();

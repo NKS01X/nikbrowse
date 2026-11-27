@@ -46,6 +46,8 @@ pub struct TabHost {
     profile_dir: PathBuf,
     journal: Journal,
     home_url: String,
+    /// `file://<frontend-dir>/` — identifies Deck frames for event push.
+    frontend_prefix: Option<String>,
 }
 
 impl TabHost {
@@ -66,6 +68,7 @@ impl TabHost {
             profile_dir,
             journal,
             home_url,
+            frontend_prefix: crate::frontend_url_prefix(),
         }));
         host.borrow_mut().me = Rc::downgrade(&host);
         host
@@ -115,12 +118,14 @@ impl TabHost {
         if self.mgr.active() == Some(id) {
             self.update_window_title();
         }
+        self.broadcast_tabs();
     }
 
     /// URL update for the snapshot (navigations without a title yet).
     pub fn on_tab_url(&mut self, id: TabId, url: &str) {
         if !url.is_empty() {
             let _ = self.mgr.set_url(id, url);
+            self.broadcast_tabs();
         }
     }
 
@@ -254,6 +259,7 @@ impl TabHost {
     }
 
     fn apply(&mut self, actions: Vec<Action>) {
+        let changed = !actions.is_empty();
         for action in actions {
             match action {
                 Action::CreateBrowser(id) => self.create_view(id),
@@ -264,6 +270,37 @@ impl TabHost {
                 }
                 Action::DestroyBrowser(id) => self.destroy_view(id),
             }
+        }
+        if changed {
+            self.broadcast_tabs();
+        }
+    }
+
+    /// Push the full tab snapshot to every Deck frame (`nb.event` "tabs").
+    /// Small and infrequent (tab lifecycle + title/url changes only).
+    fn broadcast_tabs(&self) {
+        let Some(prefix) = self.frontend_prefix.as_deref() else { return };
+        let payload = crate::ipc::tab_list_json(&self.mgr);
+        let msg_name = CefString::from(crate::ipc::MSG_EVENT);
+        let event_name = CefString::from(crate::ipc::EVENT_TABS);
+        let payload_cef = CefString::from(payload.as_str());
+        for view in self.views.values() {
+            let Some(frame) = view.browser().and_then(|b| b.main_frame()) else {
+                continue;
+            };
+            let url = CefString::from(&frame.url()).to_string();
+            if !url.starts_with(prefix) {
+                continue;
+            }
+            let Some(mut msg) = process_message_create(Some(&msg_name)) else {
+                continue;
+            };
+            if let Some(list) = msg.argument_list() {
+                list.set_size(2);
+                list.set_string(0, Some(&event_name));
+                list.set_string(1, Some(&payload_cef));
+            }
+            frame.send_process_message(ProcessId::RENDERER, Some(&mut msg));
         }
     }
 

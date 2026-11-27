@@ -14,6 +14,7 @@ use tabs::TabId;
 
 use crate::blocking::{self, SharedFilter};
 use crate::downloads;
+use crate::ipc;
 use crate::journal::Journal;
 use crate::tabhost::TabHost;
 
@@ -229,6 +230,50 @@ wrap_client! {
                 self.journal.clone(),
                 self.profile_dir.clone(),
             ))
+        }
+
+        // Deck bridge, browser side (UI thread): `nb.invoke` from the
+        // renderer → TabHost → `nb.reply` back to the calling frame.
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> ::std::os::raw::c_int {
+            if source_process != ProcessId::RENDERER {
+                return 0;
+            }
+            let Some(message) = message else { return 0 };
+            if CefString::from(&message.name()).to_string() != ipc::MSG_INVOKE {
+                return 0;
+            }
+            let Some(list) = message.argument_list() else { return 0 };
+            let id = list.int(0);
+            let cmd = CefString::from(&list.string(1)).to_string();
+            let args = CefString::from(&list.string(2)).to_string();
+
+            let (ok, body) = match self.host.upgrade() {
+                Some(host) => match host.borrow_mut().handle_ipc(&cmd, &args) {
+                    Ok(json) => (1, json),
+                    Err(e) => (0, ipc::error_json(&e)),
+                },
+                None => (0, ipc::error_json("shell is shutting down")),
+            };
+
+            let reply_name = CefString::from(ipc::MSG_REPLY);
+            if let (Some(frame), Some(mut reply)) =
+                (frame, process_message_create(Some(&reply_name)))
+            {
+                if let Some(list) = reply.argument_list() {
+                    list.set_size(3);
+                    list.set_int(0, id);
+                    list.set_bool(1, ok);
+                    list.set_string(2, Some(&CefString::from(body.as_str())));
+                }
+                frame.send_process_message(ProcessId::RENDERER, Some(&mut reply));
+            }
+            1
         }
     }
 }

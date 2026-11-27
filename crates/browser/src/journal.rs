@@ -66,6 +66,21 @@ impl Journal {
         self.append(DOWNLOADS_FILE, &line);
     }
 
+    /// Read the last `n` non-empty lines of a journal file, oldest first.
+    /// Returns an empty vec when the file does not exist yet.
+    pub fn tail(&self, file: &str, n: usize) -> Vec<String> {
+        let Ok(body) = std::fs::read_to_string(self.dir.join(file)) else {
+            return Vec::new();
+        };
+        let lines: Vec<String> = body
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.to_string())
+            .collect();
+        let skip = lines.len().saturating_sub(n);
+        lines[skip..].to_vec()
+    }
+
     fn append(&self, file: &str, line: &str) {
         let path = self.dir.join(file);
         let result = OpenOptions::new()
@@ -138,6 +153,29 @@ mod tests {
         let downloads = std::fs::read_to_string(dir.join(DOWNLOADS_FILE)).unwrap();
         assert!(downloads.contains("\"state\":\"complete\""));
         assert!(downloads.contains("\"total_bytes\":42"));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tail_returns_last_n_lines_oldest_first() {
+        let dir = std::env::temp_dir().join(format!("rb-journal-tail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let j = Journal::new(&dir);
+
+        // Missing file → empty.
+        assert!(j.tail(HISTORY_FILE, 10).is_empty());
+
+        for i in 0..5 {
+            j.record_history(&format!("https://example.com/{i}"), &format!("T{i}"));
+        }
+        let all = j.tail(HISTORY_FILE, 10);
+        assert_eq!(all.len(), 5);
+        let last_two = j.tail(HISTORY_FILE, 2);
+        assert_eq!(last_two.len(), 2);
+        assert!(last_two[0].contains("example.com/3"));
+        assert!(last_two[1].contains("example.com/4"));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

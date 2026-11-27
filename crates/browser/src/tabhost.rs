@@ -75,12 +75,12 @@ impl TabHost {
         self.t0.elapsed().as_millis() as u64
     }
 
-    /// Open a new tab on `url` and make it active.
-    pub fn open(this: &Rc<RefCell<TabHost>>, url: &str) {
-        let mut host = this.borrow_mut();
-        let now = host.now_ms();
-        let (_id, actions) = host.mgr.open(url, now);
-        host.apply(actions);
+    /// Open a new tab on `url` and make it active; returns the new tab id.
+    pub fn open_tab(&mut self, url: &str) -> TabId {
+        let now = self.now_ms();
+        let (id, actions) = self.mgr.open(url, now);
+        self.apply(actions);
+        id
     }
 
     /// Attach the freshly created top-level window (called once).
@@ -129,14 +129,96 @@ impl TabHost {
         let _ = self.mgr.set_downloading(id, v);
     }
 
-    /// Ctrl+D: bookmark the active web page to `bookmarks.jsonl`.
-    pub fn bookmark_active(&mut self) {
-        let Some(id) = self.mgr.active() else { return };
-        let Some(tab) = self.mgr.get(id) else { return };
+    /// Ctrl+D / `bookmark.add`: bookmark the active web page to
+    /// `bookmarks.jsonl`. Returns false for non-web pages.
+    pub fn bookmark_active(&mut self) -> bool {
+        let Some(id) = self.mgr.active() else { return false };
+        let Some(tab) = self.mgr.get(id) else { return false };
         let (url, title) = (tab.snapshot.url.clone(), tab.snapshot.title.clone());
         if url.starts_with("http://") || url.starts_with("https://") {
             self.journal.record_bookmark(&url, &title);
             eprintln!("[nikbrowse] bookmarked: {title} ({url})");
+            true
+        } else {
+            false
+        }
+    }
+
+    // ------------------------------------------------------------- ipc -----
+
+    /// Dispatch one Deck bridge command. Runs on the UI thread (CEF delivers
+    /// process messages there). Returns the JSON reply payload.
+    pub fn handle_ipc(&mut self, name: &str, args: &str) -> Result<String, String> {
+        use crate::ipc::Command;
+        match crate::ipc::parse(name, args)? {
+            Command::Ping => Ok(crate::ipc::pong_json()),
+            Command::Stats => Ok(crate::ipc::stats_json(
+                crate::blocking::blocked_count(),
+                &self.mgr,
+            )),
+            Command::TabList => Ok(crate::ipc::tab_list_json(&self.mgr)),
+            Command::TabNew { url } => {
+                // Only web URLs are accepted from the bridge; anything else
+                // (or nothing) opens the home surface.
+                let url = url
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                    .unwrap_or_else(|| self.home_url.clone());
+                let id = self.open_tab(&url);
+                Ok(format!("{{\"id\":{}}}", id.0))
+            }
+            Command::TabActivate { id } => {
+                let now = self.now_ms();
+                let actions = self
+                    .mgr
+                    .activate(TabId(id), now)
+                    .map_err(|e| format!("tab.activate: {e:?}"))?;
+                self.apply(actions);
+                Ok("{}".to_string())
+            }
+            Command::TabClose { id } => {
+                let now = self.now_ms();
+                let actions = self
+                    .mgr
+                    .close(TabId(id), now)
+                    .map_err(|e| format!("tab.close: {e:?}"))?;
+                self.apply(actions);
+                if self.mgr.is_empty() {
+                    if let Some(window) = self.window.as_ref() {
+                        window.close();
+                    }
+                }
+                Ok("{}".to_string())
+            }
+            Command::BookmarkAdd => {
+                let bookmarked = self.bookmark_active();
+                Ok(format!("{{\"bookmarked\":{bookmarked}}}"))
+            }
+            Command::RecordsTail { file, limit } => {
+                let lines = self.journal.tail(file, limit);
+                Ok(crate::ipc::records_json(&lines))
+            }
+            Command::WindowMinimize => {
+                if let Some(window) = self.window.as_ref() {
+                    window.minimize();
+                }
+                Ok("{}".to_string())
+            }
+            Command::WindowToggleMaximize => {
+                if let Some(window) = self.window.as_ref() {
+                    if window.is_maximized() == 1 {
+                        window.restore();
+                    } else {
+                        window.maximize();
+                    }
+                }
+                Ok("{}".to_string())
+            }
+            Command::WindowClose => {
+                if let Some(window) = self.window.as_ref() {
+                    window.close();
+                }
+                Ok("{}".to_string())
+            }
         }
     }
 
@@ -267,7 +349,7 @@ pub fn handle_accelerator(this: &Rc<RefCell<TabHost>>, command_id: c_int) -> boo
     match command_id {
         CMD_NEW_TAB => {
             let url = this.borrow().home_url.clone();
-            TabHost::open(this, &url);
+            this.borrow_mut().open_tab(&url);
             true
         }
         CMD_CLOSE_TAB => close_active(this),

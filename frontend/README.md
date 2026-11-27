@@ -92,13 +92,27 @@ when no URL is passed on the command line, it resolves `frontend/index.html`
 `<cwd>/../frontend`) and hands CEF a `file://` URL. Set `NIKBROWSE_FRONTEND_DIR`
 to point the installed binary at a packaged copy, e.g. `/usr/share/nikbrowse/frontend`.
 
-That is the M1-appropriate integration: the deck **is** the browser's face. The
-proper follow-ups (not yet implemented, by design):
+Already wired in the native shell:
 
-1. per-stream `BrowserView`s instead of one `BrowserView` + iframe surface,
-2. a registered `nimrod://` scheme handler serving these pages from memory/embedded assets,
-3. IPC from deck JS to the shell (window controls, native downloads, real blocking stats),
-4. packaging the deck into `.deb` under `/usr/share/nikbrowse/frontend`.
+1. **per-tab `BrowserView`s** — the `tabs::TabManager` state machine owns one
+   BrowserView per tab; shell accelerators (`Ctrl+T/W/Tab/1…9/D`) drive them;
+   idle and memory-pressure discards destroy and rebuild views from snapshots.
+   Note: these are *native* tabs, independent of the Deck's preview "streams".
+2. **real request blocking** — a `ResourceRequestHandler` runs every load
+   through the adblock engine (cached EasyList, refreshed daily by
+   `listupdater`); the Deck's counters are still simulated (needs IPC).
+3. **real records** — history/bookmarks/downloads persist as JSONL in the
+   profile dir; downloads write real files to the Downloads folder.
+
+Still follow-ups (not yet implemented, by design):
+
+1. a registered `nimrod://` scheme handler serving these pages from memory/embedded assets,
+2. IPC from deck JS to the shell (window controls, real blocking stats,
+   native tab control so Deck streams == native tabs),
+3. packaging the deck into `.deb` under `/usr/share/nikbrowse/frontend`,
+4. per-stream BrowserViews driven *by the Deck* once IPC exists (today the
+   Deck's own web surface is still a sandboxed iframe with the X-Frame-Options
+   caveat).
 
 ## Keyboard map
 

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 ## [Unreleased]
 
 ### Added
+- **M3 wiring — native tabs**: `TabManager` now owns real `BrowserView`s in the CEF window (one per tab; show/hide on switch, destroy on discard, recreate from snapshot on return). Shell-owned accelerators: `Ctrl+T`/`Ctrl+W`/`Ctrl(+Shift)+Tab`/`Ctrl+1…9` (high priority) and `Ctrl+D` bookmark. Idle-timeout (10 min) and memory-pressure (PSI/`MemAvailable`) discards run on a 60 s maintenance tick posted to the UI thread.
+- **M2 wiring — real request blocking**: every resource load passes through a `ResourceRequestHandler` backed by the shared `netfilter` engine, with proper CEF→adblock request-type mapping (`document`, `script`, `image`, … instead of everything being `"other"`). Blocked-request counter printed at exit.
+- **M4 wiring — filter-list lifecycle**: `listupdater` now caches the downloaded list atomically at `<profile>/filters/easylist.txt`, validates downloads before caching, exposes staleness, and a background thread hot-swaps the shared engine daily. Boot order: cached list → tiny built-in starter rules. `NIKBROWSE_FILTER_URL` overrides the default EasyList URL.
+- **M8/M9 wiring — real persistence**: history (on title change, web URLs only), bookmarks (`Ctrl+D`) and download state changes append JSONL records under the profile dir (`history.jsonl`, `bookmarks.jsonl`, `downloads.jsonl`). Downloads are real via CEF `DownloadHandler`: sanitized, de-duplicated file names into `$XDG_DOWNLOAD_DIR`/`~/Downloads`, and a downloading tab is exempt from discarding.
+
+### Changed
+- `netfilter::Netfilter::should_block` now takes `(url, source_url, request_type)` for correct first/third-party and type-specific matching.
+
 - **Frontend — "The Deck"** (`frontend/`): a complete, dependency-free HTML/CSS/JS browser frontend. Keyboard-first command deck instead of a traditional chrome: workspace orbits (Personal/Work/Research/Reading), vertical streams with pin/close, monospace command bar with lock-state icons, `Ctrl+K` fuzzy command palette with scopes (`>` commands, `#` tabs, `*` bookmarks, `@` history), Now/Next/Parked stream kanban (drag & drop), Home Deck (wallpaper, clock, intention, tiles, reading queue), Library, Timeline, Downloads (real on-device file generation), Settings (dark/light/midnight themes, 4 accents, factory reset, JSON export), insight panel (scheme badge, est. reading time, simulated tracker counter, per-site notes), find bar, zoom, full keyboard map, `g`-sequences. Persists to localStorage. Documented real-vs-simulated behavior in `frontend/README.md`.
 - Native M1 shell now loads the Deck as its initial surface via `file://` (search order: `$NIKBROWSE_FRONTEND_DIR` → exe-relative → cwd-relative), falling back to the built-in start page when the deck cannot be located. Passing a URL argument overrides as before.
 

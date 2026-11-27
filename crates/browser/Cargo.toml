@@ -16,3 +16,5 @@ path = "src/main.rs"
 # the default features first and report the error.
 cef = { version = "=156.6.0", default-features = false, features = ["sandbox"] }
 tabs = { path = "../tabs" }
+netfilter = { path = "../netfilter" }
+listupdater = { path = "../listupdater" }

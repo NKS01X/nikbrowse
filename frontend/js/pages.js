@@ -520,10 +520,10 @@ NB.pages = (() => {
   /* ───────────────────────── ABOUT ───────────────────────── */
   function about(el, api) {
     const milestones = [
-      ["M1", "Single-tab CEF window, sandbox ON", "in progress"],
-      ["M2", "adblock-based request filtering", "planned"],
-      ["M3", "TabManager state machine", "planned"],
-      ["M4", "Daily filter-list refresh", "planned"],
+      ["M1", "CEF window, sandbox ON", "in progress"],
+      ["M2", "adblock request filtering — wired into the native shell", "wired"],
+      ["M3", "TabManager drives native BrowserViews", "wired"],
+      ["M4", "Daily filter-list refresh + cache", "wired"],
       ["M5", "Benchmark harness", "planned"],
       ["M6", "CEF updater binary", "planned"],
     ];

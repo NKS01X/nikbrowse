@@ -7,5 +7,8 @@ publish.workspace = true
 description = "Network request filtering on top of the adblock engine"
 
 [dependencies]
-adblock = "0.13"
+# `single-thread` is a *default* feature that makes Engine !Send/!Sync; the
+# browser's filter engine is shared across the CEF IO thread and the updater
+# thread, so we disable default features and re-enable the useful ones.
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 anyhow = "1.0"

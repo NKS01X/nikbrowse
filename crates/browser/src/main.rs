@@ -1,13 +1,24 @@
-//! M1: single browser window on CEF Views, sandbox ON, hosting the
-//! HTML "Deck" frontend (frontend/index.html) as its initial surface.
+//! M1-M4 wiring: multi-tab browser window on CEF Views, sandbox ON.
+//!
+//! The window hosts one BrowserView per tab, driven by the `tabs` crate
+//! state machine (`tabhost.rs`). Requests are filtered by the `netfilter`
+//! engine through a `ResourceRequestHandler` (`client.rs`), refreshed daily
+//! by `listupdater`; history/bookmarks/downloads persist as JSONL in the
+//! profile dir (`journal.rs`). The initial surface is the HTML "Deck"
+//! frontend (frontend/index.html) when no URL is passed.
 //!
 //! NOTE: written against the cef 156.6.0 API but not yet run by the author.
 //! Lines marked `UNVERIFIED` are the ones most likely to need a fix.
 
+mod blocking;
+mod client;
+mod downloads;
+mod journal;
 mod profile;
 mod singleton;
 mod startpage;
 mod switches;
+mod tabhost;
 
 use cef::*;
 use std::path::PathBuf;
@@ -21,6 +32,11 @@ fn start_url() -> String {
     if let Some(arg) = std::env::args().skip(1).find(|a| !a.starts_with('-')) {
         return arg;
     }
+    home_url()
+}
+
+/// The "home" surface for new tabs (Ctrl+T): the Deck, else the start page.
+fn home_url() -> String {
     default_frontend_url().unwrap_or_else(startpage::data_url)
 }
 
@@ -61,7 +77,9 @@ fn default_frontend_url() -> Option<String> {
 // ---------------------------------------------------------------- app ------
 
 wrap_app! {
-    struct BrowserApp;
+    struct BrowserApp {
+        profile_dir: PathBuf,
+    }
 
     impl App {
         fn on_before_command_line_processing(
@@ -77,91 +95,33 @@ wrap_app! {
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(BrowserProcessCallbacks::new())
+            Some(BrowserProcessCallbacks::new(self.profile_dir.clone()))
         }
     }
 }
 
-// ------------------------------------------------------------- client ------
-
-wrap_client! {
-    struct BrowserClient;
-
-    impl Client {}
-}
-
-// ------------------------------------------------------------- window ------
-
-wrap_window_delegate! {
-    struct MainWindowDelegate {
-        browser_view: BrowserView,
-    }
-
-    impl ViewDelegate {}
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let Some(window) = window else { return };
-            window.set_to_fill_layout();
-            // UNVERIFIED: BrowserView -> View conversion.
-            let mut view: View = View::from(&self.browser_view);
-            window.add_child_view(Some(&mut view));
-            window.set_title(Some(&CefString::from("NikBrowse")));
-            window.show();
-            view.request_focus();
-        }
-
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            quit_message_loop();
-        }
-
-        fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect {
-            Rect { x: 0, y: 0, width: 1280, height: 800 }
-        }
-
-        fn can_close(&self, _window: Option<&mut Window>) -> ::std::os::raw::c_int {
-            // Let the browser run its unload handlers before the window goes.
-            if let Some(browser) = self.browser_view.browser() {
-                if let Some(host) = browser.host() {
-                    return host.try_close_browser();
-                }
-            }
-            1
-        }
-    }
-}
-
-// ------------------------------------------------------------- browser ------
-
-/// Create the BrowserView and the top-level window that hosts it.
-/// Must run on the CEF UI thread (called from `on_context_initialized`).
-fn open_main_window() {
-    let mut client = BrowserClient::new();
-    let url = CefString::from(start_url().as_str());
-
-    // UNVERIFIED: exact Option<&mut _> parameter types for the three Nones.
-    let browser_view = browser_view_create(
-        Some(&mut client),
-        Some(&url),
-        Some(&BrowserSettings::default()),
-        None::<&mut DictionaryValue>,
-        None::<&mut RequestContext>,
-        None::<&mut BrowserViewDelegate>,
-    )
-    .expect("browser_view_create failed");
-
-    let mut window_delegate = MainWindowDelegate::new(browser_view);
-    window_create_top_level(Some(&mut window_delegate));
-}
+// ------------------------------------------------------------- browser -----
 
 wrap_browser_process_handler! {
-    struct BrowserProcessCallbacks;
+    struct BrowserProcessCallbacks {
+        profile_dir: PathBuf,
+    }
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            open_main_window();
+            // UI thread. Boot the filter engine (cached list or starter
+            // rules), start the daily refresh, then open the first tab and
+            // the window around it.
+            let filter = blocking::init(&self.profile_dir);
+            blocking::spawn_daily_refresh(filter.clone(), &self.profile_dir);
+
+            let host = tabhost::TabHost::new(filter, self.profile_dir.clone(), home_url());
+            tabhost::install(&host);
+            tabhost::TabHost::open(&host, &start_url());
+            tabhost::spawn_maintenance_timer();
+
+            let mut window_delegate = tabhost::MainWindowDelegate::new(host);
+            window_create_top_level(Some(&mut window_delegate));
         }
     }
 }
@@ -173,7 +133,13 @@ fn main() {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
     let args = args::Args::new();
-    let mut app = BrowserApp::new();
+
+    // The profile dir is needed by the browser process handler, so resolve
+    // it before the App is created. Child processes harmlessly re-ensure it.
+    let profile_dir = profile::default_profile_dir().expect("HOME not set");
+    profile::ensure_profile_dir(&profile_dir).expect("cannot create profile dir (0700)");
+
+    let mut app = BrowserApp::new(profile_dir.clone());
 
     // Child processes (renderer, GPU, zygote, ...) re-enter this same binary.
     let code = execute_process(
@@ -184,9 +150,6 @@ fn main() {
     if code >= 0 {
         std::process::exit(code);
     }
-
-    let profile_dir = profile::default_profile_dir().expect("HOME not set");
-    profile::ensure_profile_dir(&profile_dir).expect("cannot create profile dir (0700)");
 
     let path = |p: &PathBuf| CefString::from(p.to_str().expect("non-UTF-8 path"));
 
@@ -229,5 +192,9 @@ fn main() {
     }
 
     run_message_loop();
+    let blocked = blocking::blocked_count();
+    if blocked > 0 {
+        eprintln!("[netfilter] {blocked} requests blocked this session");
+    }
     shutdown();
 }

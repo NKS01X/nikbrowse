@@ -12,7 +12,7 @@
 
 A personal-use native desktop browser for Ubuntu 24.04, written entirely in Rust on top of prebuilt CEF (via `cef` 156.6.0 from cef-rs). Chromium is not forked or compiled.
 
-Status: **early alpha.** The window opens the HTML "Deck" frontend from [`frontend/`](frontend/) as its default surface (or the URL you pass; a built-in start page is the fallback). The tab manager, history, bookmarks and downloads libraries exist as crates but are not yet wired into the window — the Deck currently simulates them in the preview. The UI is being built in stages; see `CHANGELOG.md`.
+Status: **early alpha.** The window opens the HTML "Deck" frontend from [`frontend/`](frontend/) as its default surface (or the URL you pass; a built-in start page is the fallback). Tabs are real native `BrowserView`s driven by the `tabs` state machine; requests are filtered by `netfilter` (EasyList, refreshed daily by `listupdater`); history/bookmarks/downloads persist as JSONL in the profile dir. The Deck UI is not yet wired to this native state (that is the IPC milestone); see `CHANGELOG.md`.
 
 ## UI toolkit choice
 
@@ -48,6 +48,30 @@ and points CEF at it via `file://`. Pass a URL to override, e.g. `browser https:
 See [`frontend/README.md`](frontend/README.md) for the full tour and the
 real-vs-simulated honesty ledger.
 
+## Native wiring (what the shell does for real)
+
+- **Tabs (M3)**: one `BrowserView` per tab, owned by the `tabs::TabManager`
+  state machine. Switch = `set_visible` + `was_hidden`; background tabs are
+  discarded after 10 min idle or under memory pressure (PSI/`MemAvailable`,
+  checked every 60 s) and rebuilt from their snapshot on return.
+  Shell-owned shortcuts: `Ctrl+T` new tab · `Ctrl+W` close tab ·
+  `Ctrl(+Shift)+Tab` cycle · `Ctrl+1…9` jump · `Ctrl+D` bookmark (web pages).
+- **Blocking (M2/M4)**: every resource load goes through a CEF
+  `ResourceRequestHandler` backed by the `adblock` engine, with proper
+  CEF→adblock request-type mapping. Boots from the cached list in
+  `<profile>/filters/easylist.txt` (or a tiny built-in starter set) and
+  refreshes it daily in the background — atomic swap, bad downloads never
+  replace a good list. List URL override: `NIKBROWSE_FILTER_URL`.
+  The blocked-request count is printed at exit.
+- **Records (M8/M9)**: history, bookmarks and download state changes are
+  appended as JSONL in the profile dir (`~/.local/share/rustbrowser/profile/`:
+  `history.jsonl`, `bookmarks.jsonl`, `downloads.jsonl`). Downloads are real:
+  files land in `$XDG_DOWNLOAD_DIR`/`~/Downloads` with sanitized,
+  de-duplicated names.
+
+Not yet (by design): Deck↔native IPC (the Deck's streams/counters are still
+its own preview state), a `nimrod://` scheme handler, popup/devtools windows,
+per-tab back/forward buttons in native chrome.
 
 ## Build and run (Ubuntu 24.04, X11 or Wayland)
 

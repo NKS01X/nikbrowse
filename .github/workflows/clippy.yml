@@ -70,4 +70,6 @@ jobs:
           echo "LD_LIBRARY_PATH=$CEF_DIR:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Clippy report
-        run: cargo clippy --workspace --exclude bench --all-targets
+        id: clippy
+        run: |
+          cargo clippy --workspace --exclude bench --all-targets --message-format=short

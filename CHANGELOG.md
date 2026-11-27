@@ -5,6 +5,12 @@ All notable changes to RustBrowser will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Frontend — "The Deck"** (`frontend/`): a complete, dependency-free HTML/CSS/JS browser frontend. Keyboard-first command deck instead of a traditional chrome: workspace orbits (Personal/Work/Research/Reading), vertical streams with pin/close, monospace command bar with lock-state icons, `Ctrl+K` fuzzy command palette with scopes (`>` commands, `#` tabs, `*` bookmarks, `@` history), Now/Next/Parked stream kanban (drag & drop), Home Deck (wallpaper, clock, intention, tiles, reading queue), Library, Timeline, Downloads (real on-device file generation), Settings (dark/light/midnight themes, 4 accents, factory reset, JSON export), insight panel (scheme badge, est. reading time, simulated tracker counter, per-site notes), find bar, zoom, full keyboard map, `g`-sequences. Persists to localStorage. Documented real-vs-simulated behavior in `frontend/README.md`.
+- Native M1 shell now loads the Deck as its initial surface via `file://` (search order: `$NIKBROWSE_FRONTEND_DIR` → exe-relative → cwd-relative). Passing a URL argument overrides as before.
+
 ## [0.1.5] - 2026-11-19
 
 ### Fixed

@@ -28,6 +28,26 @@ CEF Views. The window, the layout and the browser surface are all provided by CE
 | `crates/listupdater` | daily filter-list refresh | M4 |
 | `crates/bench` | benchmark harness | M5 |
 | `crates/cef-updater` | CEF updater binary | M6 |
+| `frontend/` | HTML/CSS/JS "Deck" frontend — the browser's whole face (orbits, streams, command bar, board, library, settings) | M1 |
+
+## Frontend: The Deck (`frontend/`)
+
+The browser's entire UI is a dependency-free HTML/CSS/JS app in [`frontend/`](frontend/) —
+a keyboard-first "command deck" (workspace orbits, stream tabs, command bar, `Ctrl+K` palette,
+kanban board of streams, library/timeline/downloads/settings as built-in pages, insight panel).
+
+Preview it in any browser, no build step:
+
+```bash
+python3 -m http.server 8080 --directory frontend   # → http://localhost:8080
+```
+
+The native M1 shell loads the same deck as its initial surface: with no URL argument,
+`crates/browser` resolves `frontend/index.html` (override with `NIKBROWSE_FRONTEND_DIR`)
+and points CEF at it via `file://`. Pass a URL to override, e.g. `browser https://example.com`.
+See [`frontend/README.md`](frontend/README.md) for the full tour and the
+real-vs-simulated honesty ledger.
+
 
 ## Build and run (Ubuntu 24.04, X11 or Wayland)
 
@@ -52,7 +72,7 @@ sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser
 sudo apparmor_parser -r /etc/apparmor.d/rustbrowser
 ```
 
-Run (pass a URL as the only argument, default `about:blank`):
+Run (pass a URL as the only argument; with none, the Deck from `frontend/` opens):
 
 ```bash
 LD_LIBRARY_PATH="$CEF_PATH" ./target/debug/browser chrome://sandbox

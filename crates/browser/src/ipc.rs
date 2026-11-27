@@ -11,13 +11,18 @@
 //! `journal::json_escape`. Replies resolve the Promise returned by
 //! `window.nikbrowse.invoke()` in the Deck.
 
-use tabs::{TabManager, TabState};
+use tabs::{TabId, TabManager, TabState};
 
 use crate::journal::json_escape;
 
 /// Process-message names (browser ↔ renderer).
 pub const MSG_INVOKE: &str = "nb.invoke";
 pub const MSG_REPLY: &str = "nb.reply";
+/// Browser → renderer push events: `[name: string, payload: string(json)]`.
+pub const MSG_EVENT: &str = "nb.event";
+
+/// Event carrying the full tab snapshot after any tab change.
+pub const EVENT_TABS: &str = "tabs";
 
 /// A parsed bridge command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,24 +114,14 @@ pub fn stats_json(blocked: u64, mgr: &TabManager) -> String {
 pub fn tab_list_json(mgr: &TabManager) -> String {
     let active = mgr.active();
     let mut tabs = String::from("[");
-    for (i, id) in mgr.order().iter().enumerate() {
-        let Some(tab) = mgr.get(*id) else { continue };
-        if i > 0 {
+    let mut first = true;
+    for id in mgr.order() {
+        let Some(entry) = tab_entry_json(mgr, *id) else { continue };
+        if !first {
             tabs.push(',');
         }
-        let state = match tab.state {
-            TabState::Active => "active",
-            TabState::Background => "background",
-            TabState::Discarded => "discarded",
-        };
-        tabs.push_str(&format!(
-            "{{\"id\":{},\"url\":\"{}\",\"title\":\"{}\",\"state\":\"{}\",\"active\":{}}}",
-            id.0,
-            json_escape(&tab.snapshot.url),
-            json_escape(&tab.snapshot.title),
-            state,
-            if active == Some(*id) { "true" } else { "false" }
-        ));
+        first = false;
+        tabs.push_str(&entry);
     }
     tabs.push(']');
     let active_json = match active {
@@ -134,6 +129,24 @@ pub fn tab_list_json(mgr: &TabManager) -> String {
         None => "null".to_string(),
     };
     format!("{{\"tabs\":{tabs},\"active\":{active_json}}}")
+}
+
+/// One tab entry: `{"id":N,"url":"…","title":"…","state":"…","active":bool}`.
+pub fn tab_entry_json(mgr: &TabManager, id: TabId) -> Option<String> {
+    let tab = mgr.get(id)?;
+    let state = match tab.state {
+        TabState::Active => "active",
+        TabState::Background => "background",
+        TabState::Discarded => "discarded",
+    };
+    Some(format!(
+        "{{\"id\":{},\"url\":\"{}\",\"title\":\"{}\",\"state\":\"{}\",\"active\":{}}}",
+        id.0,
+        json_escape(&tab.snapshot.url),
+        json_escape(&tab.snapshot.title),
+        state,
+        if mgr.active() == Some(id) { "true" } else { "false" }
+    ))
 }
 
 /// `{"records":[<line>,<line>,...]}` — journal lines are already JSON objects.

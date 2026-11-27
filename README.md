@@ -75,10 +75,11 @@ real-vs-simulated honesty ledger.
   blocked counter and title-bar window controls are real when running
   natively.
 
-Not yet (by design): browser→Deck push events (the Deck polls for now),
-per-stream BrowserViews driven by the Deck (streams ≠ native tabs until
-then), a `nimrod://` scheme handler (the Deck loads via `file://`),
-popup/devtools windows, per-tab back/forward buttons in native chrome.
+Not yet (by design): persistent Deck-stream ↔ native-tab mapping (streams
+aren't the shell tabs yet — the palette lists shell tabs and the command bar
+opens them natively), a `nimrod://` scheme handler (the Deck loads via
+`file://`), popup/devtools windows, per-tab back/forward buttons in native
+chrome.
 
 ## Build and run (Ubuntu 24.04, X11 or Wayland)
 

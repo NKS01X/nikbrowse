@@ -346,6 +346,15 @@ window.NB = window.NB || {};
 
   function submitCommand(raw) {
     const target = normalizeQuery(raw);
+    /* Native build: web navigation becomes a real shell tab (the Deck stays
+       on tab 1 — Ctrl+1 brings it back). Internal nimrod:// pages and the
+       non-native preview keep the in-Deck surface. */
+    if (window.NativeBridge && window.NativeBridge.available && /^https?:\/\//i.test(target)) {
+      window.NativeBridge.invoke("tab.new", { url: target })
+        .catch(() => navigate(target));
+      $("#commandInput").blur();
+      return;
+    }
     navigate(target);
     $("#commandInput").blur();
   }
@@ -495,6 +504,18 @@ window.NB = window.NB || {};
     ];
     for (const t of s.tabs) {
       items.push({ group: "Tabs", label: t.title, hint: `${t.orbit} · ${t.url}`, keywords: t.url, icon: paletteIcon('<path d="M4 7h16M4 12h16M4 17h10"/>'), run: () => activateTab(t.id), keys: "" });
+    }
+    /* real shell tabs (native build): activate switches the native BrowserView */
+    if (window.NativeBridge && window.NativeBridge.available && Array.isArray(window.NativeBridge.nativeTabs)) {
+      for (const t of window.NativeBridge.nativeTabs) {
+        if (!/^https?:\/\//.test(t.url)) continue; /* the Deck tab itself, etc. */
+        items.push({
+          group: "Tabs", label: t.title || t.url, hint: `native · ${t.url}`, keywords: t.url + " native",
+          icon: paletteIcon('<path d="M4 7h16M4 12h16M4 17h10"/>'),
+          run: () => { window.NativeBridge.invoke("tab.activate", { id: t.id }).catch(() => toast("Native tab is gone")); },
+          keys: "",
+        });
+      }
     }
     for (const b of s.bookmarks) {
       items.push({ group: "Bookmarks", label: b.title, hint: b.url, keywords: b.url + " " + (b.tag || ""), icon: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z"/>', run: () => navigate(b.url), keys: "" });

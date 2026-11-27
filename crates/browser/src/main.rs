@@ -1,4 +1,5 @@
-//! M1: single-tab browser window on CEF Views, sandbox ON.
+//! M1: single browser window on CEF Views, sandbox ON, hosting the
+//! HTML "Deck" frontend (frontend/index.html) as its initial surface.
 //!
 //! NOTE: written against the cef 156.6.0 API but not yet run by the author.
 //! Lines marked `UNVERIFIED` are the ones most likely to need a fix.
@@ -13,12 +14,48 @@ use std::path::PathBuf;
 
 // ----------------------------------------------------------- startup url ---
 
-/// First non-flag CLI argument, else the built-in start page.
+/// First non-flag CLI argument wins; otherwise default to the bundled
+/// HTML "Deck" frontend (frontend/index.html) via a file:// URL, falling
+/// back to the built-in start page when the deck cannot be located.
 fn start_url() -> String {
-    std::env::args()
-        .skip(1)
-        .find(|a| !a.starts_with('-'))
-        .unwrap_or_else(startpage::data_url)
+    if let Some(arg) = std::env::args().skip(1).find(|a| !a.starts_with('-')) {
+        return arg;
+    }
+    default_frontend_url().unwrap_or_else(startpage::data_url)
+}
+
+/// Locate the Deck frontend and return it as a file:// URL.
+///
+/// Search order:
+///   1. `$NIKBROWSE_FRONTEND_DIR` (explicit override; used by the .deb to
+///      point at /usr/share/nikbrowse/frontend)
+///   2. `<exe_dir>/frontend` and `<exe_dir>/../share/nikbrowse/frontend`
+///   3. `<cwd>/frontend` and `<cwd>/../frontend` (cargo run / repo root)
+fn default_frontend_url() -> Option<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(dir) = std::env::var_os("NIKBROWSE_FRONTEND_DIR") {
+        candidates.push(PathBuf::from(dir));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("frontend"));
+            candidates.push(dir.join("../share/nikbrowse/frontend"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("frontend"));
+        candidates.push(cwd.join("../frontend"));
+    }
+
+    for dir in candidates {
+        let index = dir.join("index.html");
+        if index.is_file() {
+            let canonical = index.canonicalize().unwrap_or(index);
+            return Some(format!("file://{}", canonical.display()));
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- app ------

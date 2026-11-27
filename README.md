@@ -12,7 +12,7 @@
 
 A personal-use native desktop browser for Ubuntu 24.04, written entirely in Rust on top of prebuilt CEF (via `cef` 156.6.0 from cef-rs). Chromium is not forked or compiled.
 
-Status: **early alpha.** The window opens a single page (the built-in start page, or the URL you pass). There is no address bar, tab strip or toolbar yet: the tab manager, history, bookmarks and downloads exist as libraries but are not wired into the window. The UI is being built in stages; see `CHANGELOG.md`.
+Status: **early alpha.** The window opens the HTML "Deck" frontend from [`frontend/`](frontend/) as its default surface (or the URL you pass; a built-in start page is the fallback). The tab manager, history, bookmarks and downloads libraries exist as crates but are not yet wired into the window — the Deck currently simulates them in the preview. The UI is being built in stages; see `CHANGELOG.md`.
 
 ## UI toolkit choice
 
@@ -28,6 +28,26 @@ CEF Views. The window, the layout and the browser surface are all provided by CE
 | `crates/listupdater` | daily filter-list refresh | M4 |
 | `crates/bench` | benchmark harness | M5 |
 | `crates/cef-updater` | CEF updater binary | M6 |
+| `frontend/` | HTML/CSS/JS "Deck" frontend — the browser's whole face (orbits, streams, command bar, board, library, settings) | M1 |
+
+## Frontend: The Deck (`frontend/`)
+
+The browser's entire UI is a dependency-free HTML/CSS/JS app in [`frontend/`](frontend/) —
+a keyboard-first "command deck" (workspace orbits, stream tabs, command bar, `Ctrl+K` palette,
+kanban board of streams, library/timeline/downloads/settings as built-in pages, insight panel).
+
+Preview it in any browser, no build step:
+
+```bash
+python3 -m http.server 8080 --directory frontend   # → http://localhost:8080
+```
+
+The native M1 shell loads the same deck as its initial surface: with no URL argument,
+`crates/browser` resolves `frontend/index.html` (override with `NIKBROWSE_FRONTEND_DIR`)
+and points CEF at it via `file://`. Pass a URL to override, e.g. `browser https://example.com`.
+See [`frontend/README.md`](frontend/README.md) for the full tour and the
+real-vs-simulated honesty ledger.
+
 
 ## Build and run (Ubuntu 24.04, X11 or Wayland)
 
@@ -52,7 +72,7 @@ sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser
 sudo apparmor_parser -r /etc/apparmor.d/rustbrowser
 ```
 
-Run (pass a URL as the only argument; with none, the built-in start page opens):
+Run (pass a URL as the only argument; with none, the Deck from `frontend/` opens — or the built-in start page when the deck is not found):
 
 ```bash
 LD_LIBRARY_PATH="$CEF_PATH" ./target/debug/browser chrome://sandbox

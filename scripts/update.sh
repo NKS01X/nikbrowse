@@ -1,21 +1,23 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-VERSION="0.1.7"
-DEB="rustbrowser_${VERSION}_amd64.deb"
-URL="https://github.com/NKS01X/rustbrowser/releases/download/v${VERSION}/${DEB}"
-TMP="/tmp/${DEB}"
+repo=NKS01X/rustbrowser
+version="${1:-}"
+if [[ -z "$version" ]]; then
+  version="$(gh release view --repo "$repo" --json tagName --jq .tagName)"
+fi
+version="${version#v}"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([~+.-][a-zA-Z0-9.+~-]+)?$ ]]
+package="rustbrowser_${version}_amd64.deb"
+stage="$(mktemp -d)"
+trap 'rm -rf -- "$stage"' EXIT
 
-echo "==> Removing current rustbrowser..."
-sudo apt remove -y rustbrowser
+gh release download "v$version" --repo "$repo" --dir "$stage" --pattern "$package" --pattern SHA256SUMS.txt
+cd "$stage"
+expected="$(awk -v file="$package" '$2 == file && $1 ~ /^[0-9a-fA-F]+$/ && length($1) == 64 { print $1 }' SHA256SUMS.txt)"
+test "${#expected}" -eq 64
+printf '%s  %s\n' "$expected" "$package" | sha256sum --check --strict
+test "$(dpkg-deb -f "$package" Package)" = rustbrowser
+test "$(dpkg-deb -f "$package" Version)" = "$version"
 
-echo "==> Downloading v${VERSION}..."
-wget -O "$TMP" "$URL"
-
-echo "==> Installing..."
-sudo dpkg -i "$TMP"
-
-echo "==> Cleaning up..."
-rm -f "$TMP"
-
-echo "==> Done. Run: rustbrowser"
+sudo apt-get install "./$package"

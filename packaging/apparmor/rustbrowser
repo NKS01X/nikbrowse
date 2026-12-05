@@ -1,17 +1,8 @@
-# AppArmor profile granting unprivileged user namespaces to the browser on
-# Ubuntu 24.04 (kernel.apparmor_restrict_unprivileged_userns=1).
-#
-# Install:
-#   sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser
-#   sudo apparmor_parser -r /etc/apparmor.d/rustbrowser
-#
-# Attachment covers the installed binary and cargo dev builds. The profile is
-# unconfined apart from the userns grant, so it adds no restrictions.
+# Ubuntu 24.04 requires an AppArmor grant for Chromium's user namespace sandbox.
 abi <abi/4.0>,
 include <tunables/global>
 
-profile rustbrowser @{HOME}/{.local/lib/rustbrowser/browser,**/target/{debug,release}/browser} flags=(unconfined) {
+profile rustbrowser /{opt/rustbrowser/browser,home/*/.local/lib/rustbrowser/browser,home/*/**/target/{debug,release}/browser} flags=(unconfined) {
   userns,
-
   include if exists <local/rustbrowser>
 }

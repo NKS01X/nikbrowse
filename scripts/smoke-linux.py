@@ -1,0 +1,216 @@
+"""Exercise the installed browser through its Deck and a local website."""
+
+import http.server
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import websocket
+
+
+class TestSite(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/file":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="nikbrowse-smoke.txt"')
+            self.end_headers()
+            self.wfile.write(b"NikBrowse smoke test\n")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        page = "<title>Second</title>Second page" if self.path == "/second" else (
+            '<title>First</title><a id="next" href="/second">Next page</a> '
+            '<a id="file" href="/file">Download</a> '
+            '<a id="new" href="/second" target="_blank">Open new tab</a>'
+        )
+        self.wfile.write(page.encode())
+
+
+def eventually(description, check, seconds=35):
+    deadline = time.monotonic() + seconds
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except (OSError, urllib.error.URLError, websocket.WebSocketException, RuntimeError) as exc:
+            last_error = exc
+        time.sleep(0.15)
+    raise RuntimeError(f"Timed out waiting for {description}: {last_error}")
+
+
+class Target:
+    def __init__(self, target):
+        self.ws = websocket.create_connection(
+            target["webSocketDebuggerUrl"], timeout=5, suppress_origin=True
+        )
+        self.counter = 0
+
+    def evaluate(self, expression):
+        self.counter += 1
+        self.ws.send(json.dumps({
+            "id": self.counter,
+            "method": "Runtime.evaluate",
+            "params": {"expression": expression, "returnByValue": True, "awaitPromise": True},
+        }))
+        while True:
+            result = json.loads(self.ws.recv())
+            if result.get("id") == self.counter:
+                break
+        if "exceptionDetails" in result.get("result", {}):
+            raise RuntimeError(result["result"]["exceptionDetails"])
+        if "error" in result:
+            raise RuntimeError(result["error"])
+        return result.get("result", {}).get("result", {}).get("value")
+
+    def click(self, selector):
+        return self.evaluate(
+            f"(() => {{ const element = document.querySelector({json.dumps(selector)}); "
+            "if (!element) return false; element.click(); return true; })()"
+        )
+
+    def api(self, command, args=None):
+        return self.evaluate(f"NativeBridge.invoke({json.dumps(command)}, {json.dumps(args or {})})")
+
+    def close(self):
+        self.ws.close()
+
+
+class Browser:
+    def __init__(self, port, profile_root):
+        self.port = port
+        self.profile_root = profile_root
+        binary = os.environ.get("NIKBROWSE_TEST_BINARY", "/usr/bin/rustbrowser")
+        self.binary = binary
+        env = os.environ.copy()
+        if binary == "/usr/bin/rustbrowser":
+            env.pop("CEF_PATH", None)
+            env.pop("LD_LIBRARY_PATH", None)
+        env.update({
+            "XDG_DATA_HOME": str(profile_root / "data"),
+            "XDG_DOWNLOAD_DIR": str(profile_root / "downloads"),
+        })
+        self.env = env
+        self.process = None
+
+    def start(self, url=None):
+        args = [self.binary, "--ozone-platform=x11", f"--remote-debugging-port={self.port}"]
+        if url:
+            args.append(url)
+        self.process = subprocess.Popen(args, env=self.env, start_new_session=True)
+        return self.open_target("nikbrowse://deck/index.html")
+
+    def open_target(self, url):
+        def lookup():
+            if self.process.poll() is not None:
+                raise RuntimeError(f"Browser exited with status {self.process.returncode}")
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=2) as response:
+                return next((page for page in json.load(response) if page["url"] == url), None)
+        return Target(eventually(url, lookup))
+
+    def stop(self, abrupt=False):
+        if not self.process:
+            return
+        sig = signal.SIGKILL if abrupt else signal.SIGTERM
+        try:
+            os.killpg(self.process.pid, sig)
+            self.process.wait(timeout=8)
+        except ProcessLookupError:
+            pass
+        except subprocess.TimeoutExpired:
+            os.killpg(self.process.pid, signal.SIGKILL)
+            self.process.wait()
+
+    def renderer_sandboxed(self):
+        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                args = cmdline.read_bytes().split(b"\0")
+                if b"--type=renderer" not in args or os.getpgid(int(cmdline.parent.name)) != self.process.pid:
+                    continue
+                status = dict(
+                    line.split(":", 1) for line in (cmdline.parent / "status").read_text().splitlines()
+                    if ":" in line
+                )
+                if (status.get("Seccomp", "").strip() == "2"
+                        and status.get("NoNewPrivs", "").strip() == "1"
+                        and len(status.get("NSpid", "").split()) > 1):
+                    return True
+            except (OSError, ValueError):
+                continue
+        return False
+
+
+def main():
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TestSite)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{site.server_port}"
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+    with tempfile.TemporaryDirectory(prefix="nikbrowse-smoke-") as directory:
+        browser = Browser(port, Path(directory))
+        try:
+            deck = browser.start()
+            eventually("visible native Deck", lambda: deck.evaluate(
+                "NativeBridge.available && document.querySelector('#homeSearch') !== null"
+            ))
+            eventually("sandboxed renderer", browser.renderer_sandboxed)
+            assert deck.evaluate(
+                f"(() => {{ const input = document.querySelector('#commandInput'); input.value = '{base}/'; "
+                "input.form.requestSubmit(); return true; })()"
+            )
+            first = browser.open_target(base + "/")
+            assert first.evaluate("typeof window.__nikbrowseSend === 'undefined'"), "Website has Deck privileges"
+            eventually("persistent browser controls", lambda: deck.evaluate(
+                "!document.querySelector('#titlebar').hidden && !document.querySelector('#nativeSurface').hidden"
+            ))
+            assert first.click("#next")
+            second = browser.open_target(base + "/second")
+            second.close()
+            eventually("native navigation controls", lambda: deck.evaluate(
+                "document.querySelector('#commandInput').value.endsWith('/second') "
+                "&& !document.querySelector('#backBtn').disabled"
+            ))
+            assert deck.click("#bookmarkBtn")
+            eventually("real bookmark", lambda: deck.api("records.list", {"kind": "bookmarks"})["records"])
+            assert deck.click("#backBtn")
+            eventually("back navigation", lambda: deck.evaluate(
+                f"document.querySelector('#commandInput').value === '{base}/'"
+            ))
+            assert first.click("#file")
+            eventually("download saved", lambda: (Path(directory) / "downloads" / "nikbrowse-smoke.txt").is_file())
+            eventually("download recorded", lambda: any(
+                row.get("state") == "complete"
+                for row in deck.api("records.list", {"kind": "downloads"})["records"]
+            ))
+            first.close()
+            assert deck.click("#pageMenuBtn")
+            assert deck.click('[data-browser-action="private"]')
+            eventually("private tab shown", lambda: deck.evaluate("document.body.classList.contains('private-tab')"))
+            deck.close()
+            browser.stop(abrupt=True)
+            deck = browser.start()
+            eventually("restored regular tab", lambda: deck.api("tab.list")["tabs"][0]["url"] == base + "/")
+            assert all(not tab["private"] for tab in deck.api("tab.list")["tabs"]), "A private tab was restored"
+            deck.close()
+            print("Verified: installed Deck, sandbox, native navigation, bookmarks, downloads, private tabs, and session restore")
+        finally:
+            browser.stop()
+            site.shutdown()
+
+
+if __name__ == "__main__":
+    main()

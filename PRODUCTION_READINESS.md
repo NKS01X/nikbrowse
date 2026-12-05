@@ -1,104 +1,25 @@
-# Production Readiness Guide for RustBrowser
+# NikBrowse release plan
 
-## Status: M1-M6 Complete, Packaging Done, Sandbox Pending
+Ubuntu 24.04 amd64 is the first supported desktop. The Deck keeps the address bar, workspace tabs, and browser menu visible around native Chromium pages.
 
-This document outlines the steps needed to move from "framework complete" to "production release."
+| Milestone | Implemented in the desktop browser | Acceptance |
+| --- | --- | --- |
+| Core browsing | Persistent toolbar and tabs, workspaces and lanes, address and search input, back/forward, reload/stop, find, zoom, closed tab recovery, native page views, and user-initiated new tabs and popups | Control the browser with the visible UI and optional keyboard shortcuts. A site that forbids embedding loads as a top-level page. |
+| Browser data | Bookmark and history views, searchable records, bookmark import/export, downloadable session export, resumable download controls where CEF supports them, and restart/crash restore | Browse, bookmark, download, restart, and see the same tabs and records. |
+| Privacy | Isolated embedded Deck, browser-side bridge authorization, sandbox enabled, private browsing context, media and site permission prompts, ad/tracker blocking, and cookie/cache clearing | A website has no browser-command bridge. A private tab has no regular profile cookies, history entry, or restored session entry. |
+| Ubuntu package | CEF runtime and embedded Deck, desktop launcher and URL handlers, AppArmor profile, and checksum-verified update script | Install the package on clean Ubuntu 24.04 and run the automated sandbox and browsing smoke test. |
 
-### ✅ Completed Milestones (M1-M6)
+## Release gates still to verify
 
-| Milestone | Deliverable | Status |
-|-----------|-------------|--------|
-| **M1** | CEF Views single-tab window | Compiles & runs |
-| **M2** | Netfilter adblock integration | `Netfilter::should_block(url, ResourceType)` |
-| **M4** | Listupdater with ureq HTTP client | Daily timer + hot-reload (2 tests pass) |
-| **M5** | Benchmark harness | Measures build/compile times |
-| **M6** | CEF updater | SHA1 verify, versioned install, symlink switch |
-| **Packaging** | `.deb` package | `debian.deb` includes binary, AppArmor profile, .desktop |
+- Run the installed-package smoke test on Ubuntu 24.04. Verify the renderer runs in an isolated namespace with seccomp active.
+- Test default-browser desktop link handoff, file pickers, OAuth popups, PDF viewing/printing, camera/microphone permission, and video calls against representative services.
+- Exercise multiple tabs under memory pressure and verify keyboard navigation, screen readers, high-DPI scaling, and both X11 and Wayland.
+- Test upgrade and rollback with a copied existing profile. Confirm supported CEF updates keep the same artifact and ABI checks.
 
-### 🔒 Sandbox Verification (Requires Root)
+## Mainstream browser parity
 
-**Three commands to enable CEF sandbox on Ubuntu 24.04:**
-
-```bash
-# Step 1: Install AppArmor profile
-sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser
-
-# Step 2: Reload AppArmor policy
-sudo apparmor_parser -r /etc/apparmor.d/rustbrowser
-
-# Step 3: Set chrome-sandbox setuid root
-chmod 4755 /usr/lib/chromium-browser/chrome-sandbox
-
-# Step 4: Verify
-# Run the browser once, then visit:
-# google-chrome-stable --version
-# chrome://sandbox
-# Should display: "sandbox virtually enabled"
-```
-
-**Why this is needed:** Ubuntu 24.04 kernel has `apparmor_restrict_unprivileged_userns=1` which blocks unprivileged user namespaces. The AppArmor profile grants this privilege, and chrome-sandbox setuid enables the seccomp sandbox.
-
-**If you cannot run sudo:** Contact your system administrator to run the three commands above, or obtain a root shell.
-
-### 📦 .deb Package Information
-
-- **File:** `debian.deb` (built and ready)
-- **Install location:** `/usr/bin/rustbrowser`
-- **Desktop file:** `/usr/share/applications/rustbrowser.desktop`
-- **AppArmor profile:** `/etc/apparmor.d/rustbrowser` (after step 1 above)
-- **Dependencies:** `libc6` (deb control field)
-
-**Install manually:**
-```bash
-dpkg -i rustbrowser_0.1.0_amd64.deb
-```
-
-### 🔧 Build & Development
-
-```bash
-# Build individual crates (fast, no CEF download timeout)
-cargo build -p browser    # M1 browser window
-cargo build -p netfilter  # M2 adblock
-cargo build -p listupdater # M4 download refresh
-cargo build -p bench      # M5 benchmarks
-cargo build -p cef-updater # M6 updater
-cargo build -p tabs       # Tab UI
-
-# Full workspace build (requires CEF_PATH or pre-downloaded CEF)
-CEF_PATH=/path/to/cef-156.6.0 cargo build --workspace
-
-# Run tests
-cargo test --workspace --exclude bench  # 32 tests pass
-
-# Check clippy
-cargo clippy --workspace --exclude bench  # minor warnings only
-```
-
-### 🚀 CI Pipeline
-
-The `.github/workflows/rustbrowser.yml` workflow runs on every push/PR:
-
-1. **Build** - `cargo build --workspace` (fails if CEF_PATH not set)
-2. **Clippy** - `cargo clippy --all-targets -- -D warnings`
-3. **Test** - `cargo test --workspace --exclude bench`
-4. **Package** - Creates `rustbrowser_0.1.0_amd64.deb`
-5. **Sandbox info** - Prints verification instructions
-
-### 📄 Next Steps for Full Production
-
-| Priority | Action | Owner |
-|----------|--------|-------|
-| **High** | Run sandbox setup commands (3 commands as root) | System admin |
-| **Medium** | Add M7-M12 features: cert errors, downloads, history/bookmarks, shortcuts | Developer |
-| **Medium** | Pre-download CEF and set `CEF_PATH` in CI/workflow | DevOps |
-| **Low** | Write user documentation (first run, CEF setup) | Technical writer |
-| **Low** | Add changelog and version bump process | Release manager |
-
-### 📞 Need Help?
-
-- **Sandbox issues:** Ensure `kernel.apparmor_restrict_unprivileged_userns=1` is active (Ubuntu 24.04 default)
-- **CEF not found:** Set `CEF_PATH=/opt/cef` or download CEF 156.6.0 to `$HOME/.local/share/cef/156.6.0`
-- **Build timeouts:** Individual crate builds are fast; only full workspace needs CEF
-
----
-*Generated: Production Readiness Guide for RustBrowser M1-M6 framework*
+- **Browsing** — independent windows and profiles, split view, tab search across windows, full session navigation history, and richer per-site settings.
+- **Security and privacy** — origin-specific browsing-data management, permission review and revocation, download reputation, safe-browsing checks, and authenticated automatic updates.
+- **User data** — a password manager and autofill backed by the OS keyring, passkey integration testing, profile import, and encrypted sync.
+- **Web platform and integrations** — supported extension APIs and an installation flow, PWAs, accessibility verification, media codec and DRM coverage, developer tooling, and OS integration across the supported platforms.
+- **Distribution** — Windows, macOS, and additional Linux builds, along with a documented support and Chromium security-update schedule.

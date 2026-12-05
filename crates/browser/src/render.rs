@@ -1,69 +1,13 @@
-//! Deck bridge, renderer-process side (the IPC keystone, M-followup).
-//!
-//! When a frame belongs to the bundled Deck frontend (its URL starts with
-//! the frontend dir's `file://` prefix), `on_context_created` injects:
-//!
-//! - `__nikbrowseSend(cmd, argsJson, id)` — a native V8 function that ships
-//!   the call to the browser process as an `nb.invoke` process message, and
-//! - a small JS bootstrap that builds the ergonomic `window.nikbrowse`
-//!   Promise API on top of it.
-//!
-//! Replies (`nb.reply`) arrive via `on_process_message_received` and are
-//! dispatched back into JS by `eval`ing
-//! `window.__nikbrowseReply(id, ok, <payload-json>)`. The payload is JSON we
-//! built ourselves in the browser process, so embedding it unquoted is both
-//! safe and gives JSON parsing for free.
-//!
-//! Everything here runs in the renderer process; web pages (non-Deck frames)
-//! never see the bridge.
+//! Renderer-side Promise bridge for the dedicated Deck document.
 
 use std::os::raw::c_int;
 
 use cef::*;
 
-use crate::ipc;
+use crate::{deck, ipc};
 
 /// Name of the raw native function the bootstrap wraps.
 const SEND_FN: &str = "__nikbrowseSend";
-
-/// JS bootstrap evaluated in the Deck's context right after `__nikbrowseSend`
-/// is installed. Defines `window.nikbrowse.invoke(cmd, args) -> Promise` and
-/// the `__nikbrowseReply` sink used for replies.
-const BOOTSTRAP_JS: &str = r#"
-(function () {
-  if (window.nikbrowse) return;
-  var pending = {}, nextId = 1, eventSubs = [];
-  window.__nikbrowseReply = function (id, ok, payload) {
-    var cb = pending[id];
-    if (!cb) return;
-    delete pending[id];
-    if (ok) cb.resolve(payload);
-    else cb.reject(new Error((payload && payload.error) || "native error"));
-  };
-  window.__nikbrowseEvent = function (name, payload) {
-    for (var i = 0; i < eventSubs.length; i++) {
-      try { eventSubs[i](name, payload); } catch (e) {}
-    }
-  };
-  window.nikbrowse = {
-    available: true,
-    invoke: function (cmd, args) {
-      return new Promise(function (resolve, reject) {
-        var id = nextId++;
-        pending[id] = { resolve: resolve, reject: reject };
-        try {
-          __nikbrowseSend(String(cmd), JSON.stringify(args || {}), id);
-        } catch (e) {
-          delete pending[id];
-          reject(e);
-        }
-      });
-    },
-    onEvent: function (f) { eventSubs.push(f); }
-  };
-  window.dispatchEvent(new Event("nikbrowse-ready"));
-})();
-"#;
 
 wrap_v8_handler! {
     struct SendHandler;
@@ -113,6 +57,7 @@ wrap_v8_handler! {
                 list.set_string(1, Some(&CefString::from(cmd.as_str())));
                 list.set_string(2, Some(&CefString::from(args.as_str())));
             }
+            if !deck::is_deck_frame(&frame) { return 0; }
             frame.send_process_message(ProcessId::BROWSER, Some(&mut msg));
             1
         }
@@ -130,20 +75,11 @@ wrap_render_process_handler! {
             context: Option<&mut V8Context>,
         ) {
             let (Some(frame), Some(context)) = (frame, context) else { return };
-            if frame.is_main() != 1 {
-                return;
-            }
-            // Gate: only the bundled Deck gets the bridge — never web pages.
-            // The prefix matches what `default_frontend_url` loaded (same
-            // binary, same search logic; assumes paths without characters
-            // that CEF would percent-encode).
-            let url = CefString::from(&frame.url()).to_string();
-            let Some(prefix) = crate::frontend_url_prefix() else { return };
-            if !url.starts_with(&prefix) {
+            if !deck::is_deck_frame(frame) {
                 return;
             }
 
-            let Some(mut global) = context.global() else { return };
+            let Some(global) = context.global() else { return };
             let name = CefString::from(SEND_FN);
             let mut handler = SendHandler::new();
             let Some(mut func) = v8_value_create_function(Some(&name), Some(&mut handler))
@@ -151,7 +87,6 @@ wrap_render_process_handler! {
                 return;
             };
             global.set_value_bykey(Some(&name), Some(&mut func), V8Propertyattribute::default());
-            context.eval(Some(&CefString::from(BOOTSTRAP_JS)), None, 0, None, None);
         }
 
         fn on_process_message_received(
@@ -168,29 +103,29 @@ wrap_render_process_handler! {
             let name = CefString::from(&message.name()).to_string();
             let Some(list) = message.argument_list() else { return 0 };
 
-            // Payloads are JSON built by the browser process: embed raw so
-            // the eval'd expression parses them natively.
-            let code = if name == ipc::MSG_REPLY {
-                let id = list.int(0);
-                let ok = list.bool(1) == 1;
-                let payload = CefString::from(&list.string(2)).to_string();
-                format!(
-                    "window.__nikbrowseReply && window.__nikbrowseReply({id},{ok},{payload})"
-                )
+            let (callback_name, values) = if name == ipc::MSG_REPLY {
+                ("__nikbrowseReply", vec![
+                    v8_value_create_int(list.int(0)),
+                    v8_value_create_bool(list.bool(1)),
+                    v8_value_create_string(Some(&CefString::from(&list.string(2)))),
+                ])
             } else if name == ipc::MSG_EVENT {
-                let event = CefString::from(&list.string(0)).to_string();
-                let payload = CefString::from(&list.string(1)).to_string();
-                format!(
-                    "window.__nikbrowseEvent && window.__nikbrowseEvent(\"{event}\",{payload})"
-                )
+                ("__nikbrowseEvent", vec![
+                    v8_value_create_string(Some(&CefString::from(&list.string(0)))),
+                    v8_value_create_string(Some(&CefString::from(&list.string(1)))),
+                ])
             } else {
                 return 0;
             };
-
             let Some(frame) = frame else { return 0 };
-            let Some(context) = frame.v8_context() else { return 0 };
+            if !deck::is_deck_frame(frame) { return 0; }
+            let Some(mut context) = frame.v8_context() else { return 0 };
             context.enter();
-            context.eval(Some(&CefString::from(code.as_str())), None, 0, None, None);
+            if let Some(mut global) = context.global() {
+                if let Some(callback) = global.value_bykey(Some(&CefString::from(callback_name))) {
+                    callback.execute_function_with_context(Some(&mut context), Some(&mut global), Some(&values));
+                }
+            }
             context.exit();
             1
         }

@@ -11,7 +11,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{mpsc, Arc, RwLock};
 
 use cef::ResourceType;
 use listupdater::ListUpdater;
@@ -69,18 +69,45 @@ pub fn init(profile_dir: &Path) -> SharedFilter {
     let updater = ListUpdater::with_cache(list_url(), None, cache_path(profile_dir));
     let nf = updater.load_cached().unwrap_or_else(|e| {
         eprintln!("[netfilter] no cached list ({e:#}); using built-in starter rules");
-        Netfilter::new(STARTER_RULES)
-            .expect("compiling the built-in starter rules cannot fail")
+        Netfilter::new(STARTER_RULES).expect("compiling the built-in starter rules cannot fail")
     });
     Arc::new(RwLock::new(nf))
 }
 
-/// Spawn the daily refresh thread that swaps the shared engine in place.
-pub fn spawn_daily_refresh(shared: SharedFilter, profile_dir: &Path) {
+/// Refresh automatically and accept an explicit request from browser settings.
+pub fn spawn_refresh_worker(
+    shared: SharedFilter,
+    profile_dir: &Path,
+) -> std::io::Result<mpsc::SyncSender<()>> {
     let updater = ListUpdater::with_cache(list_url(), None, cache_path(profile_dir));
-    if let Err(e) = updater.spawn_daily(shared) {
-        eprintln!("[listupdater] could not spawn refresh thread: {e}");
-    }
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("listupdater".into())
+        .spawn(move || {
+            let mut refresh = updater.cache_is_stale();
+            loop {
+                if refresh {
+                    match updater.refresh_to_cache() {
+                        Ok(fresh) => {
+                            if let Ok(mut current) = shared.write() {
+                                *current = fresh;
+                            }
+                            crate::tabhost::report_filter_refresh(true);
+                        }
+                        Err(error) => {
+                            eprintln!("[listupdater] refresh failed: {error:#}");
+                            crate::tabhost::report_filter_refresh(false);
+                        }
+                    }
+                }
+                refresh = match receiver.recv_timeout(updater.interval()) {
+                    Ok(()) => true,
+                    Err(mpsc::RecvTimeoutError::Timeout) => updater.cache_is_stale(),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+            }
+        })?;
+    Ok(sender)
 }
 
 /// Map a CEF resource type onto an adblock request-type string.
@@ -154,11 +181,7 @@ mod tests {
             "https://example.com/",
             "script"
         ));
-        assert!(!nf.should_block(
-            "https://example.com/x.js",
-            "https://example.com/",
-            "script"
-        ));
+        assert!(!nf.should_block("https://example.com/x.js", "https://example.com/", "script"));
     }
 
     #[test]

@@ -12,6 +12,10 @@ window.NB = window.NB || {};
   const hashHue = NB.pages.helpers.hashHue;
   const domainOf = NB.pages.helpers.domainOf;
   const store = NB.store;
+  const nativeBridge = window.NativeBridge;
+  const native = nativeBridge.available;
+  const invoke = (name, args) => nativeBridge.invoke(name, args);
+  const nativeAction = (name, args) => invoke(name, args).catch(error => toast(error.message));
 
   /* ───────────────────────── rail views ───────────────────────── */
   const VIEWS = [
@@ -32,6 +36,15 @@ window.NB = window.NB || {};
   let currentSurface = "builtin";   /* 'builtin' | 'web' */
   let frameLoadTimer = 0;
   let findNoticeShown = false;
+  let nativeBlocked = 0;
+  let stageUpdate = 0;
+  let requestPageFocus = false;
+  let previousStage = "";
+  let lastFind = "";
+  let renderedTab = null;
+  let renderedUrl = "";
+  let gotNativeSnapshot = false;
+  let recordRefresh = 0;
   const histNav = new Map();        /* tabId -> { stack: [], idx } */
 
   /* ───────────────────────── helpers ───────────────────────── */
@@ -87,18 +100,25 @@ window.NB = window.NB || {};
       const n = store.state.tabs.filter(t => t.orbit === o.id).length;
       return `
         <button class="orbit-btn" data-orbit="${o.id}" role="tab" aria-selected="${s.orbit === o.id}"
-                style="--orbit-color:${o.color}" title="${esc(o.label)} orbit — ${n} stream${n === 1 ? "" : "s"}">
+                style="--orbit-color:${o.color}" title="${esc(o.label)} orbit — ${n} tab${n === 1 ? "" : "s"}">
           <span class="orbit-dot"></span><span>${esc(o.label)}</span><span class="orbit-count">${n}</span>
         </button>`;
     }).join("");
     $("#orbitName").textContent = window.NB_SEED.orbits.find(o => o.id === s.orbit)?.label || s.orbit;
     const n = store.orbitTabs().length;
-    $("#orbitMeta").textContent = `${n} stream${n === 1 ? "" : "s"}`;
+    $("#orbitMeta").textContent = `${n} tab${n === 1 ? "" : "s"}`;
     $("#statusOrbit").textContent = `orbit: ${s.orbit}`;
     $$("#orbitSwitch .orbit-btn").forEach(btn => btn.addEventListener("click", () => switchOrbit(btn.dataset.orbit)));
   }
 
   function switchOrbit(id) {
+    if (native) {
+      const tabs = store.orbitTabs(id);
+      if (tabs.some(t => t.id === store.state.activeTabId)) return;
+      if (tabs.length) activateTab(tabs[0].id);
+      else nativeAction("tab.new", { orbit: id });
+      return;
+    }
     const s = store.state;
     s.orbit = id;
     let tabs = store.orbitTabs();
@@ -126,29 +146,29 @@ window.NB = window.NB || {};
         <span class="stream-lane ${esc(t.lane)}" title="Lane: ${esc(t.lane)}"></span>
         <span class="favicon" style="background:linear-gradient(140deg,hsl(${hashHue(domainOf(t.url))} 65% 52%),hsl(${(hashHue(domainOf(t.url)) + 48) % 360} 70% 38%))">${esc((t.title || "N").trim().charAt(0).toUpperCase())}</span>
         <span class="stream-meta">
-          <span class="stream-title">${esc(t.title)}</span>
+          <span class="stream-title">${esc(t.title)}${t.private ? ' <span class="private-dot" title="Private tab">◆</span>' : ''}</span>
           <span class="stream-domain">${esc(domainOf(t.url))}</span>
         </span>
         <button class="stream-pin" data-pin="${esc(t.id)}" title="${t.pinned ? "Unpin" : "Pin"} stream" aria-label="Pin">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="${t.pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7z"/><path d="M12 16v5"/></svg>
         </button>
-        <button class="stream-close" data-close="${esc(t.id)}" title="Close stream" aria-label="Close">
+        <button class="stream-close" data-close="${esc(t.id)}" title="Close tab" aria-label="Close tab">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>
         </button>
       </div>`).join("")
-      : `<div class="streams-empty">No streams here yet.<br>Press <kbd>Ctrl T</kbd> to open one.</div>`;
+      : `<div class="streams-empty">No tabs in this workspace.</div>`;
 
     /* pinned streams float to the top */
-    $("#orbitMeta").textContent = `${list.length} stream${list.length === 1 ? "" : "s"}${list.some(t => t.pinned) ? " · pinned first" : ""}`;
+    $("#orbitMeta").textContent = `${list.length} tab${list.length === 1 ? "" : "s"}${list.some(t => t.pinned) ? " · pinned first" : ""}`;
 
     $$(".stream-item", host).forEach(node => {
       node.addEventListener("click", (e) => { if (!e.target.closest("[data-close],[data-pin]")) activateTab(node.dataset.id); });
-      node.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activateTab(node.dataset.id); } });
+      node.addEventListener("keydown", (e) => { if (e.target === node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); activateTab(node.dataset.id); } });
     });
     $$("[data-close]", host).forEach(b => b.addEventListener("click", () => closeTab(b.dataset.close)));
     $$("[data-pin]", host).forEach(b => b.addEventListener("click", () => {
       const t = store.state.tabs.find(t => t.id === b.dataset.pin);
-      if (t) { t.pinned = !t.pinned; store.save(); renderStreams(); toast(t.pinned ? "Stream pinned" : "Stream unpinned"); }
+      if (t) updateTab(t.id, { pinned: !t.pinned });
     }));
   }
 
@@ -159,16 +179,36 @@ window.NB = window.NB || {};
   function api() {
     return {
       navigate,
+      submitCommand,
       toast,
       activateTab,
+      updateTab,
+      native,
+      invoke,
+      refreshRecords,
+      refocusAddress,
       onTabsChanged: () => { renderStreams(); renderOrbits(); },
       setTheme, setAccent,
       hardRefresh: () => { applySettings(); renderAll(); restoreTab(store.activeTab(), false); },
     };
   }
 
+  function refocusAddress() {
+    const input = $("#commandInput");
+    input.focus();
+    input.select();
+  }
+
+  function updateTab(id, patch) {
+    if (native) return nativeAction("tab.update", { id: Number(id), ...patch });
+    store.updateTab(id, patch);
+    renderAll();
+  }
+
   function applyBuiltin(view) {
     currentSurface = "builtin";
+    $("#nativeSurface").hidden = true;
+    $("#nativeMessage").hidden = true;
     webSurface().hidden = true;
     pageHost().hidden = false;
     $("#frameFallback").hidden = true;
@@ -201,6 +241,17 @@ window.NB = window.NB || {};
   function navigate(url, { push = true, recordHistory = true } = {}) {
     const target = String(url).trim();
     if (!target) return;
+    if (native) {
+      const tab = store.activeTab();
+      if (tab && isBuiltin(tab.url) && isBuiltin(target) && !tab.private && push) {
+        const nav = tabStack(tab);
+        if (nav.stack[nav.idx] !== target) {
+          nav.stack = nav.stack.slice(0, nav.idx + 1).concat(target);
+          nav.idx = nav.stack.length - 1;
+        }
+      }
+      return nativeAction("tab.navigate", { url: target });
+    }
     const tab = store.activeTab();
     if (!tab) return;
 
@@ -243,6 +294,7 @@ window.NB = window.NB || {};
   }
 
   function activateTab(id) {
+    if (native) return nativeAction("tab.activate", { id: Number(id) });
     const tab = store.state.tabs.find(t => t.id === id);
     if (!tab) return;
     store.setActiveTab(id);
@@ -252,6 +304,7 @@ window.NB = window.NB || {};
   }
 
   function closeTab(id) {
+    if (native) return nativeAction("tab.close", { id: Number(id) });
     const closing = store.state.tabs.find(t => t.id === id);
     store.closeTab(id);
     renderOrbits();
@@ -263,6 +316,7 @@ window.NB = window.NB || {};
   }
 
   const newTab = () => {
+    if (native) return nativeAction("tab.new").then(refocusAddress);
     store.addTab({ url: "nimrod://home", title: "Home Deck", orbit: store.state.orbit, lane: "now" });
     renderOrbits();
     const tab = store.activeTab();
@@ -273,10 +327,15 @@ window.NB = window.NB || {};
 
   function updateChrome(url, title) {
     const builtin = isBuiltin(url);
-    $("#commandInput").value = url;
+    const tab = store.activeTab();
+    const input = $("#commandInput");
+    if (document.activeElement !== input || input.dataset.pageUrl !== url) {
+      input.value = builtin && native ? "" : url;
+    }
+    input.dataset.pageUrl = url;
     const lock = $("#cmdLock");
     if (builtin) { lock.className = "cmd-lock internal"; lock.innerHTML = lockSvg("spark"); }
-    else if (url.startsWith("https://")) { lock.className = "cmd-lock"; lock.innerHTML = lockSvg("lock"); }
+    else if (native ? tab?.secure : url.startsWith("https://")) { lock.className = "cmd-lock"; lock.innerHTML = lockSvg("lock"); }
     else { lock.className = "cmd-lock warn"; lock.innerHTML = lockSvg("warn"); }
 
     document.title = `${title} — NikBrowse`;
@@ -287,8 +346,12 @@ window.NB = window.NB || {};
     /* insight panel */
     const d = builtin ? "NikBrowse" : domainOf(url);
     $("#insDomain").textContent = d;
-    $("#insNotes").value = store.state.notes[d] || "";
-    $("#insNotes").dataset.domain = d;
+    const notes = $("#insNotes");
+    if (notes.dataset.domain !== d || tab?.private) {
+      notes.value = tab?.private ? "" : store.state.notes[d] || "";
+    }
+    notes.disabled = !!tab?.private;
+    notes.dataset.domain = d;
     $("#notesDomainTag").textContent = d;
     const badge = $("#insDomainBadge");
     badge.textContent = esc(d.replace(/^www\./, "").charAt(0).toUpperCase());
@@ -296,18 +359,27 @@ window.NB = window.NB || {};
     badge.style.background = `linear-gradient(140deg,hsl(${hue} 65% 55%),hsl(${(hue + 50) % 360} 70% 40%))`;
     const chip = $("#insScheme");
     if (builtin) { chip.textContent = "internal"; chip.className = "scheme-chip internal"; }
-    else if (url.startsWith("https://")) { chip.textContent = "https · secure"; chip.className = "scheme-chip secure"; }
-    else { chip.textContent = "http · upgraded"; chip.className = "scheme-chip insecure"; }
+    else if (native ? tab?.secure : url.startsWith("https://")) { chip.textContent = "Secure connection"; chip.className = "scheme-chip secure"; }
+    else { chip.textContent = tab?.error ? "Connection error" : "Connection not verified"; chip.className = "scheme-chip insecure"; }
     $("#insReadingTime").textContent = builtin ? "—" : `~${3 + (hashHue(d) % 11)} min (est.)`;
     const active = store.activeTab();
     $("#insTrackers").textContent = String(active?.trackers || 0);
-    $("#insEmbed").textContent = builtin ? "built-in" : "best-effort";
+    $("#insEmbed").textContent = builtin ? "Built-in" : native ? "Native page" : "Embedded preview";
 
     /* nav buttons */
-    const nav = tabStack(store.activeTab());
-    $("#backBtn").disabled = nav.idx <= 0;
-    $("#fwdBtn").disabled = nav.idx >= nav.stack.length - 1;
-    setStatus(builtin ? `${title} — built-in page` : `Loaded ${domainOf(url)}`);
+    const nav = tabStack(tab);
+    $("#backBtn").disabled = native && !builtin ? !tab.canBack : nav.idx <= 0;
+    $("#fwdBtn").disabled = native && !builtin ? !tab.canForward : nav.idx >= nav.stack.length - 1;
+    $("#reloadBtn").title = tab.loading ? "Stop loading" : "Reload (Ctrl+R)";
+    $("#reloadBtn").setAttribute("aria-label", tab.loading ? "Stop loading" : "Reload");
+    $("#reloadBtn").classList.toggle("loading", !!tab.loading);
+    $("#bookmarkBtn").disabled = native && (builtin || !!tab.private || !/^https?:/i.test(url));
+    $("#netChip").textContent = tab.private ? "Private tab" : builtin ? "Internal page" : tab.secure ? "Secure" : native ? "Unverified" : "Preview";
+    if (native && !builtin) {
+      zoom = tab.zoom || 1;
+      $("#zoomChip").textContent = Math.round(zoom * 100) + "%";
+    }
+    setStatus(tab.loading ? "Loading…" : builtin ? title : tab.error ? "Page unavailable" : domainOf(url));
   }
 
   const lockSvg = (kind) => ({
@@ -318,53 +390,55 @@ window.NB = window.NB || {};
 
   function goBack() {
     const tab = store.activeTab(); if (!tab) return;
+    if (native && !isBuiltin(tab.url)) return nativeAction("tab.back");
     const nav = tabStack(tab);
     if (nav.idx > 0) { nav.idx -= 1; navigate(nav.stack[nav.idx], { push: false }); }
   }
   function goForward() {
     const tab = store.activeTab(); if (!tab) return;
+    if (native && !isBuiltin(tab.url)) return nativeAction("tab.forward");
     const nav = tabStack(tab);
     if (nav.idx < nav.stack.length - 1) { nav.idx += 1; navigate(nav.stack[nav.idx], { push: false }); }
   }
   function reload() {
     const tab = store.activeTab(); if (!tab) return;
+    if (native && !isBuiltin(tab.url)) return nativeAction(tab.loading ? "tab.stop" : "tab.reload");
     if (isBuiltin(tab.url)) applyBuiltin(viewOf(tab.url));
     else { const f = webSurface(); if (f.src === tab.url) { f.src = tab.url; } else f.src = tab.url; $("#frameFallback").hidden = true; }
     setStatus("Reloaded");
   }
 
   /* ───────────────────────── command bar ───────────────────────── */
-  const looksLikeUrl = (q) => /^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}([/?#]\S*)?$/i.test(q) || /^localhost(:\d+)?(\/\S*)?$/i.test(q);
-  const normalizeQuery = (q) => {
-    q = q.trim();
-    if (/^nimrod:\/\//i.test(q)) return q.toLowerCase();
-    if (/^https?:\/\//i.test(q)) return q;
-    if (/^localhost(:\d+)?/i.test(q)) return "http://" + q;
-    if (looksLikeUrl(q)) return "https://" + q;
-    return "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(q);
+  const normalizeQuery = (raw) => {
+    const query = raw.trim();
+    if (!query || isBuiltin(query) || query === "chrome://sandbox") return query;
+    try {
+      const explicit = new URL(query);
+      if (["https:", "http:"].includes(explicit.protocol)) return explicit.href;
+    } catch { /* A bare host or search phrase can be resolved below. */ }
+    const host = /^(localhost|(?:[a-z0-9-]+\.)+[a-z0-9-]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?$/i;
+    if (host.test(query)) {
+      const local = /^(localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(query);
+      try { return new URL((local ? "http://" : "https://") + query).href; } catch { /* Use search. */ }
+    }
+    return "https://duckduckgo.com/?q=" + encodeURIComponent(query);
   };
 
   function submitCommand(raw) {
     const target = normalizeQuery(raw);
-    /* Native build: web navigation becomes a real shell tab (the Deck stays
-       on tab 1 — Ctrl+1 brings it back). Internal nimrod:// pages and the
-       non-native preview keep the in-Deck surface. */
-    if (window.NativeBridge && window.NativeBridge.available && /^https?:\/\//i.test(target)) {
-      window.NativeBridge.invoke("tab.new", { url: target })
-        .catch(() => navigate(target));
-      $("#commandInput").blur();
-      return;
-    }
-    navigate(target);
+    if (!target) return;
+    if (native && !isBuiltin(target)) requestPageFocus = true;
     $("#commandInput").blur();
+    const result = navigate(target);
+    if (native && result?.then) {
+      result.then(() => scheduleStage()).catch(() => { requestPageFocus = false; });
+    }
   }
 
   /* ───────────────────────── insight panel ───────────────────────── */
   function updatePulse() {
-    const nb = window.NativeBridge;
-    const nativeStats = (nb && nb.available) ? nb.lastStats : null;
     const stats = store.state.settings.trackerStats;
-    const total = nativeStats ? nativeStats.blocked : store.state.settings.sessionBlocked;
+    const total = native ? nativeBlocked : store.state.settings.sessionBlocked;
     $("#tbBlockedCount").textContent = String(total);
     $("#pulseTotal").textContent = String(total);
     const rows = [
@@ -373,7 +447,7 @@ window.NB = window.NB || {};
       ["Fingerprinting", stats.fingerprinting],
     ];
     const max = Math.max(...rows.map(r => r[1]), 1);
-    $("#pulseBars").innerHTML = rows.map(([label, val]) => `
+    $("#pulseBars").innerHTML = native ? "" : rows.map(([label, val]) => `
       <div class="pulse-row"><span>${label}</span>
         <div class="pulse-track"><div class="pulse-fill" style="width:${Math.round((val / max) * 100)}%"></div></div>
         <span>${val}</span>
@@ -406,12 +480,17 @@ window.NB = window.NB || {};
   const applySettings = () => {
     document.documentElement.dataset.theme = store.state.settings.theme;
     document.documentElement.dataset.accent = store.state.settings.accent;
-    $("#netChip").textContent = store.state.settings.httpsOnly ? "HTTPS-only" : "mixed content";
+    if (!native) $("#netChip").textContent = "Preview";
   };
 
   /* ───────────────────────── zoom ───────────────────────── */
   const setZoom = (z) => {
     zoom = Math.min(2, Math.max(0.5, Math.round(z * 100) / 100));
+    if (native && currentSurface === "native") {
+      nativeAction("tab.zoom", { factor: zoom });
+      $("#zoomChip").textContent = Math.round(zoom * 100) + "%";
+      return;
+    }
     pageHost().style.zoom = String(zoom);
     webSurface().style.zoom = String(zoom);
     $("#zoomChip").textContent = Math.round(zoom * 100) + "%";
@@ -419,6 +498,13 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── find in page ───────────────────────── */
   function openFind() {
+    if (currentSurface === "native") {
+      $("#findbar").hidden = false;
+      $("#findInput").focus();
+      $("#findInput").select();
+      scheduleStage();
+      return;
+    }
     if (currentSurface === "web") {
       $("#findbar").hidden = false;
       $("#findInput").value = "";
@@ -432,9 +518,22 @@ window.NB = window.NB || {};
     $("#findInput").focus();
     $("#findInput").select();
   }
-  const closeFind = () => { $("#findbar").hidden = true; };
-  function runFind(backwards = false) {
+  const closeFind = () => {
+    $("#findbar").hidden = true;
+    $("#findInput").value = "";
+    $("#findStatus").textContent = "";
+    lastFind = "";
+    if (native && currentSurface === "native") nativeAction("tab.find", { text: "" });
+    scheduleStage();
+  };
+  function runFind(backwards = false, repeat = false) {
     const q = $("#findInput").value;
+    if (native && currentSurface === "native") {
+      nativeAction("tab.find", { text: q, backwards, next: repeat && lastFind === q });
+      if (!q) $("#findStatus").textContent = "";
+      lastFind = q;
+      return;
+    }
     if (!q) { $("#findStatus").textContent = ""; return; }
     let ok = false;
     try { ok = window.find(q, false, backwards, true, false, false, false); } catch { ok = false; }
@@ -497,25 +596,18 @@ window.NB = window.NB || {};
       cmd("Zoom in", () => setZoom(zoom + 0.1), "Ctrl +"), cmd("Zoom out", () => setZoom(zoom - 0.1), "Ctrl −"), cmd("Reset zoom", () => setZoom(1), "Ctrl 0"),
       cmd("Toggle insight panel", toggleInsight, "Ctrl .", "privacy sidebar"),
       cmd("Toggle theme (dark / light / midnight)", quickToggleTheme, "", "appearance dark light oled"),
-      cmd("Update filter lists", () => { toast("Refreshing EasyList + EasyPrivacy…"); setTimeout(() => toast("Filter lists updated — 118,204 rules (simulated)"), 1100); }, "", "adblock netfilter lists M4"),
-      cmd("Export session as JSON", () => { /* delegate to settings handler */ navigate("nimrod://settings"); setTimeout(() => $("#exportSession")?.click(), 250); }, "", "download backup"),
+      ...(native ? [
+        cmd("New private tab", () => nativeAction("tab.new", { private: true }).then(refocusAddress), "Ctrl Shift N", "incognito"),
+        cmd("Reopen closed tab", () => nativeAction("tab.reopen"), "Ctrl Shift T", "undo"),
+        cmd("Print page", () => nativeAction("tab.print"), "Ctrl P", "pdf paper"),
+        cmd("Developer tools", () => nativeAction("tab.devtools"), "", "inspect console"),
+        cmd("Export session", () => navigate("nimrod://settings"), "", "download backup"),
+      ] : []),
       cmd("Keyboard shortcuts sheet", () => toggleShortcutSheet(true), "Ctrl /", "keys help"),
-      cmd("Reset NikBrowse to factory state", () => { if (confirm("Reset everything?")) { store.resetAll(); applySettings(); renderAll(); activateTab(store.state.tabs[0].id); toast("Deck reset"); } }, "", "wipe clean"),
+      ...(!native ? [cmd("Reset preview", () => { if (confirm("Reset this preview?")) { store.resetAll(); applySettings(); renderAll(); activateTab(store.state.tabs[0].id); } }, "", "wipe clean")] : []),
     ];
     for (const t of s.tabs) {
       items.push({ group: "Tabs", label: t.title, hint: `${t.orbit} · ${t.url}`, keywords: t.url, icon: paletteIcon('<path d="M4 7h16M4 12h16M4 17h10"/>'), run: () => activateTab(t.id), keys: "" });
-    }
-    /* real shell tabs (native build): activate switches the native BrowserView */
-    if (window.NativeBridge && window.NativeBridge.available && Array.isArray(window.NativeBridge.nativeTabs)) {
-      for (const t of window.NativeBridge.nativeTabs) {
-        if (!/^https?:\/\//.test(t.url)) continue; /* the Deck tab itself, etc. */
-        items.push({
-          group: "Tabs", label: t.title || t.url, hint: `native · ${t.url}`, keywords: t.url + " native",
-          icon: paletteIcon('<path d="M4 7h16M4 12h16M4 17h10"/>'),
-          run: () => { window.NativeBridge.invoke("tab.activate", { id: t.id }).catch(() => toast("Native tab is gone")); },
-          keys: "",
-        });
-      }
     }
     for (const b of s.bookmarks) {
       items.push({ group: "Bookmarks", label: b.title, hint: b.url, keywords: b.url + " " + (b.tag || ""), icon: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z"/>', run: () => navigate(b.url), keys: "" });
@@ -534,6 +626,12 @@ window.NB = window.NB || {};
 
   function toggleBookmarkCurrent() {
     const tab = store.activeTab(); if (!tab) return;
+    if (native) {
+      if (tab.private || !/^https?:/i.test(tab.url)) return;
+      return nativeAction("bookmark.toggle").then(result => {
+        if (result) toast(result.bookmarked ? "Bookmark added" : "Bookmark removed");
+      });
+    }
     const added = store.toggleBookmark({ title: tab.title, url: tab.url });
     $("#bookmarkBtn").classList.toggle("active", added);
     toast(added ? "Bookmarked — see Library (g l)" : "Bookmark removed");
@@ -552,11 +650,144 @@ window.NB = window.NB || {};
 
   function openCurrentOnWeb() {
     const tab = store.activeTab(); if (!tab || isBuiltin(tab.url)) { toast("Built-in pages live inside NikBrowse"); return; }
+    if (native) return nativeAction("tab.new", { url: tab.url, private: !!tab.private });
     window.open(tab.url, "_blank", "noopener,noreferrer");
-    toast("Opened on the web");
   }
 
   /* ───────────────────────── boot & wiring ───────────────────────── */
+  function scheduleStage() {
+    if (!native || stageUpdate) return;
+    stageUpdate = requestAnimationFrame(() => {
+      stageUpdate = 0;
+      const tab = store.activeTab();
+      if (!tab) return;
+      const surface = $("#nativeSurface");
+      const modal = NB.palette.open || !$("#shortcutSheet").hidden || !$("#nativeMessage").hidden || !$("#pageMenu").hidden;
+      const show = currentSurface === "native" && !modal;
+      const rect = surface.getBoundingClientRect();
+      const findOffset = $("#findbar").hidden ? 0 : $("#findbar").offsetHeight + 14;
+      const bounds = show ? {
+        x: Math.ceil(rect.left), y: Math.ceil(rect.top) + findOffset,
+        width: Math.floor(rect.width), height: Math.max(0, Math.floor(rect.height) - findOffset),
+      } : { x: 0, y: 0, width: 0, height: 0 };
+      const focus = show && bounds.height > 0 && requestPageFocus;
+      const key = JSON.stringify([tab.id, bounds]);
+      if (key === previousStage && !focus) return;
+      previousStage = key;
+      if (focus) requestPageFocus = false;
+      invoke("stage.bounds", { id: Number(tab.id), ...bounds, focus }).catch(() => { previousStage = ""; });
+    });
+  }
+
+  function renderNativeTab(snapshot) {
+    if (!Array.isArray(snapshot.tabs)) return;
+    const tabs = snapshot.tabs.map(tab => ({
+      ...tab, id: String(tab.id),
+      title: builtins[tab.url]?.title || tab.title || domainOf(tab.url) || "New tab",
+    }));
+    const current = store.activeTab();
+    store.adoptTabs(tabs, String(snapshot.active));
+    const tab = store.activeTab();
+    if (!tab) return;
+    const changed = renderedTab !== tab.id || renderedUrl !== tab.url;
+    const sameStream = current?.id === tab.id;
+    if (!sameStream) {
+      $("#findbar").hidden = true;
+      $("#findInput").value = "";
+      $("#findStatus").textContent = "";
+      lastFind = "";
+    }
+    renderedTab = tab.id;
+    renderedUrl = tab.url;
+    document.body.classList.toggle("private-tab", !!tab.private);
+    if (isBuiltin(tab.url)) {
+      if (changed || tab.url === "nimrod://board") applyBuiltin(viewOf(tab.url));
+    } else {
+      if (currentSurface !== "native") {
+        currentSurface = "native";
+        pageHost().hidden = true;
+        webSurface().hidden = true;
+        $("#nativeSurface").hidden = false;
+        renderRail(null);
+      }
+    }
+    const message = $("#nativeMessage");
+    const prompt = tab.permission;
+    message.hidden = !(prompt || tab.error);
+    if (prompt) {
+      $("#nativeMessageTitle").textContent = "Site permission";
+      $("#nativeMessageText").textContent = `${prompt.origin} wants to ${prompt.description}.`;
+      $("#nativeAllow").hidden = false;
+      $("#nativeDeny").textContent = "Block";
+      $("#nativeDeny").hidden = false;
+    } else if (tab.error) {
+      $("#nativeMessageTitle").textContent = "This page couldn’t open";
+      $("#nativeMessageText").textContent = tab.error;
+      $("#nativeAllow").hidden = true;
+      $("#nativeDeny").textContent = "Try again";
+      $("#nativeDeny").hidden = false;
+    }
+    $("#permissionId").value = prompt?.id ?? "";
+    updateChrome(tab.url, tab.title);
+    renderAll();
+    scheduleStage();
+  }
+
+  async function refreshRecords(kind) {
+    if (!native) return;
+    const { records } = await invoke("records.list", { kind });
+    const time = (row) => row.ts ? new Date(row.ts * 1000).toISOString() : new Date().toISOString();
+    if (kind === "history") store.state.history = records.map(row => ({ ...row, title: row.title || domainOf(row.url), time: time(row) }));
+    else if (kind === "bookmarks") store.state.bookmarks = records.map(row => ({ ...row, title: row.title || domainOf(row.url), added: time(row) }));
+    else store.state.downloads = records.map(row => ({ ...row, time: time(row) }));
+    const active = store.activeTab();
+    if (active && kind === "bookmarks") $("#bookmarkBtn").classList.toggle("active", store.isBookmarked(active.url));
+    window.dispatchEvent(new CustomEvent("deck:records", { detail: kind }));
+  }
+
+  function bindNative() {
+    nativeBridge.onEvent((name, payload) => {
+      if (name === "tabs") {
+        gotNativeSnapshot = true;
+        renderNativeTab(payload);
+      } else if (name === "find" && !$("#findbar").hidden) {
+        $("#findStatus").textContent = payload.count ? `${payload.active} / ${payload.count}` : "No matches";
+      } else if (name === "records") {
+        if (payload.kind === "downloads") {
+          clearTimeout(recordRefresh);
+          recordRefresh = setTimeout(() => refreshRecords("downloads").catch(() => {}), 100);
+        } else {
+          refreshRecords(payload.kind).catch(() => {});
+        }
+      } else if (name === "filter-refresh") {
+        toast(payload.success ? "EasyList updated" : "EasyList refresh failed. Existing rules are still active.");
+      } else if (name === "shortcut") {
+        const commands = { address: refocusAddress, palette: togglePalette, find: openFind,
+          back: goBack, forward: goForward, reload, zoomIn: () => setZoom(zoom + 0.1),
+          zoomOut: () => setZoom(zoom - 0.1), zoomReset: () => setZoom(1),
+          print: () => nativeAction("tab.print") };
+        commands[payload.action]?.();
+      }
+    });
+    invoke("tab.list").then(payload => { if (!gotNativeSnapshot) renderNativeTab(payload); }).catch(error => toast(error.message));
+    const poll = () => invoke("stats").then(result => { nativeBlocked = result.blocked; updatePulse(); }).catch(() => {});
+    poll();
+    setInterval(poll, 5000);
+    const resize = new ResizeObserver(scheduleStage);
+    resize.observe($("#stage"));
+    resize.observe($("#findbar"));
+    const modal = new MutationObserver(scheduleStage);
+    for (const element of [$("#palette"), $("#shortcutSheet"), $("#nativeMessage"), $("#pageMenu")]) {
+      modal.observe(element, { attributes: true, attributeFilter: ["hidden"] });
+    }
+    window.addEventListener("resize", scheduleStage);
+    ["history", "bookmarks", "downloads"].forEach(kind => refreshRecords(kind).catch(() => {}));
+    $("#nativeAllow").addEventListener("click", () => nativeAction("permission.answer", { id: Number($("#permissionId").value), allow: true }));
+    $("#nativeDeny").addEventListener("click", () => $("#permissionId").value
+      ? nativeAction("permission.answer", { id: Number($("#permissionId").value), allow: false })
+      : reload());
+  }
+
   function renderAll() {
     renderOrbits();
     renderStreams();
@@ -582,6 +813,8 @@ window.NB = window.NB || {};
     $("#commandForm").addEventListener("submit", (e) => { e.preventDefault(); submitCommand($("#commandInput").value); });
     $("#commandInput").addEventListener("focus", (e) => e.target.select());
 
+    $("#privateTabBtn").addEventListener("click", () => nativeAction("tab.new", { private: true }).then(refocusAddress));
+    bindBrowserMenu();
     $("#insNotes").addEventListener("input", (e) => {
       const d = e.target.dataset.domain; if (!d) return;
       store.state.notes[d] = e.target.value;
@@ -615,16 +848,66 @@ window.NB = window.NB || {};
     /* find bar */
     $("#findInput").addEventListener("input", () => runFind(false));
     $("#findInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); runFind(e.shiftKey); }
+      if (e.key === "Enter") { e.preventDefault(); runFind(e.shiftKey, true); }
       else if (e.key === "Escape") { e.preventDefault(); closeFind(); }
     });
-    $("#findNext").addEventListener("click", () => runFind(false));
-    $("#findPrev").addEventListener("click", () => runFind(true));
+    $("#findNext").addEventListener("click", () => runFind(false, true));
+    $("#findPrev").addEventListener("click", () => runFind(true, true));
     $("#findClose").addEventListener("click", closeFind);
 
     /* overlays */
     $("#shortcutSheet").addEventListener("click", (e) => { if (e.target.hasAttribute("data-close-sheet")) toggleShortcutSheet(false); });
     NB.palette.bind();
+  }
+
+  function bindBrowserMenu() {
+    const menu = $("#pageMenu");
+    const button = $("#pageMenuBtn");
+    const items = () => $$("button:not(:disabled)", menu)
+      .filter(item => native || !item.classList.contains("native-only"));
+    const open = (visible, restoreFocus = false) => {
+      menu.hidden = !visible;
+      button.setAttribute("aria-expanded", String(visible));
+      menu.querySelector('[data-browser-action="zoomReset"]').textContent = $("#zoomChip").textContent;
+      if (visible) items()[0]?.focus();
+      else if (restoreFocus) button.focus();
+    };
+    button.addEventListener("click", () => open(menu.hidden));
+    document.addEventListener("pointerdown", (event) => {
+      if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) open(false);
+    });
+    menu.addEventListener("keydown", (event) => {
+      const list = items();
+      const index = list.indexOf(document.activeElement);
+      if (event.key === "Escape" || event.key === "Tab") {
+        if (event.key === "Escape") event.preventDefault();
+        open(false, true);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : list.length - 1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : (index + step) % list.length;
+        list[next]?.focus();
+      }
+    });
+    const actions = {
+      new: newTab,
+      private: () => nativeAction("tab.new", { private: true }).then(refocusAddress),
+      reopen: () => nativeAction("tab.reopen"),
+      find: openFind,
+      zoomOut: () => setZoom(zoom - 0.1),
+      zoomReset: () => setZoom(1),
+      zoomIn: () => setZoom(zoom + 0.1),
+      print: () => nativeAction("tab.print"),
+      devtools: () => nativeAction("tab.devtools"),
+      bookmarks: () => navigate("nimrod://library"),
+      history: () => navigate("nimrod://timeline"),
+      downloads: () => navigate("nimrod://downloads"),
+      settings: () => navigate("nimrod://settings"),
+    };
+    items().forEach(item => item.addEventListener("click", () => {
+      open(false, true);
+      actions[item.dataset.browserAction]?.();
+    }));
   }
 
   /* global keyboard map */
@@ -641,10 +924,18 @@ window.NB = window.NB || {};
 
     if (mod && key.toLowerCase() === "k") { e.preventDefault(); togglePalette(); return; }
     if (mod && key.toLowerCase() === "l") { e.preventDefault(); const i = $("#commandInput"); i.focus(); i.select(); return; }
-    if (mod && key.toLowerCase() === "t") { e.preventDefault(); newTab(); return; }
+    if (mod && key.toLowerCase() === "t") {
+      e.preventDefault();
+      if (native && e.shiftKey) nativeAction("tab.reopen"); else newTab();
+      return;
+    }
+    if (native && mod && e.shiftKey && key.toLowerCase() === "n") {
+      e.preventDefault(); nativeAction("tab.new", { private: true }).then(refocusAddress); return;
+    }
     if (mod && key.toLowerCase() === "w") { e.preventDefault(); closeTab(store.state.activeTabId); return; }
     if (mod && key.toLowerCase() === "d") { e.preventDefault(); toggleBookmarkCurrent(); return; }
     if (mod && key.toLowerCase() === "f") { e.preventDefault(); openFind(); return; }
+    if (native && mod && key.toLowerCase() === "p") { e.preventDefault(); nativeAction("tab.print"); return; }
     if (mod && key.toLowerCase() === "r") { e.preventDefault(); reload(); return; }
     if (mod && key === "/") { e.preventDefault(); toggleShortcutSheet(); return; }
     if (mod && key === ".") { e.preventDefault(); toggleInsight(); return; }
@@ -704,14 +995,20 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── go ───────────────────────── */
   function boot() {
+    if (native) {
+      store.useNative();
+      $("#insight").classList.add("collapsed");
+    }
     applySettings();
     bindChrome();
     renderAll();
     setInterval(tickClock, 1000);
     tickClock();
 
-    /* native bridge: repaint counters when fresh shell stats arrive */
-    window.addEventListener("deck:native-stats", updatePulse);
+    if (native) {
+      bindNative();
+      return;
+    }
 
     /* startup policy */
     const startup = store.state.settings.startup;

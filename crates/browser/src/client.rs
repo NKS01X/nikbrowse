@@ -1,42 +1,25 @@
-//! Per-tab CEF client: request filtering (M2), history (M9) and downloads
-//! (M8) handlers. One client per tab, so records carry the right tab.
-//!
-//! Thread confinement: display/download callbacks run on CEF's UI thread
-//! (where `TabHost` lives), request-filtering callbacks on the IO thread
-//! (only touches the shared engine + atomic counter, never the TabHost).
+//! CEF client callbacks for untrusted websites and the privileged Deck.
 
+use cef::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Weak;
-
-use cef::*;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tabs::TabId;
 
 use crate::blocking::{self, SharedFilter};
-use crate::downloads;
-use crate::ipc;
+use crate::downloads::{self, LiveDownload};
 use crate::journal::Journal;
-use crate::tabhost::TabHost;
+use crate::tabhost::{self, TabHost};
+use crate::{deck, ipc};
 
-// ------------------------------------------------------------ blocking -----
-
-wrap_request_handler! {
-    struct TabRequestHandler {
-        filter: SharedFilter,
-    }
-
-    impl RequestHandler {
-        fn resource_request_handler(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
-            _is_navigation: ::std::os::raw::c_int,
-            _is_download: ::std::os::raw::c_int,
-            _request_initiator: Option<&CefString>,
-            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
-        ) -> Option<ResourceRequestHandler> {
-            Some(BlockingResourceHandler::new(self.filter.clone()))
+fn with_host(host: &Weak<RefCell<TabHost>>, action: impl FnOnce(&mut TabHost)) {
+    if let Some(host) = host.upgrade() {
+        if let Ok(mut host) = host.try_borrow_mut() {
+            action(&mut host);
         }
     }
 }
@@ -44,6 +27,7 @@ wrap_request_handler! {
 wrap_resource_request_handler! {
     struct BlockingResourceHandler {
         filter: SharedFilter,
+        enabled: Arc<AtomicBool>,
     }
 
     impl ResourceRequestHandler {
@@ -55,6 +39,7 @@ wrap_resource_request_handler! {
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
+            if !self.enabled.load(Ordering::Relaxed) { return ReturnValue::CONTINUE; }
             let Some(request) = request else {
                 return ReturnValue::CONTINUE;
             };
@@ -88,188 +73,454 @@ wrap_resource_request_handler! {
     }
 }
 
-// ------------------------------------------------------------- history -----
-
-wrap_display_handler! {
-    struct TabDisplayHandler {
-        tab: TabId,
+wrap_request_handler! {
+    struct TabRequests {
+        tab: Option<TabId>,
         host: Weak<RefCell<TabHost>>,
-        journal: Journal,
+        filter: SharedFilter,
+        enabled: Arc<AtomicBool>,
     }
 
-    impl DisplayHandler {
-        fn on_address_change(
-            &self,
-            _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            url: Option<&CefString>,
-        ) {
-            if frame.as_ref().map(|f| f.is_main()).unwrap_or(0) != 1 {
-                return;
-            }
-            let url = url.map(|u| u.to_string()).unwrap_or_default();
-            if let Some(host) = self.host.upgrade() {
-                host.borrow_mut().on_tab_url(self.tab, &url);
-            }
+    impl RequestHandler {
+        fn resource_request_handler(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>, _navigation: i32, _download: i32,
+            _initiator: Option<&CefString>, _disable_default: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            Some(BlockingResourceHandler::new(self.filter.clone(), self.enabled.clone()))
         }
 
-        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let title = title.map(|t| t.to_string()).unwrap_or_default();
-            let url = browser
-                .and_then(|b| b.main_frame())
-                .map(|f| CefString::from(&f.url()).to_string())
-                .unwrap_or_default();
-            // History = web pages only; the Deck (file://), data: URLs and
-            // chrome:// pages are chrome, not history.
-            if (url.starts_with("http://") || url.starts_with("https://")) && !title.is_empty() {
-                self.journal.record_history(&url, &title);
+        fn on_before_browse(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            request: Option<&mut Request>, _gesture: i32, _redirect: i32,
+        ) -> i32 {
+            i32::from(request.is_some_and(|request|
+                CefString::from(&request.url()).to_string().starts_with("nikbrowse:")))
+        }
+
+        fn on_open_urlfrom_tab(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>, disposition: WindowOpenDisposition, gesture: i32,
+        ) -> i32 {
+            let (Some(tab), Some(url)) = (self.tab, target_url) else { return 0 };
+            if gesture == 1 && matches!(disposition, WindowOpenDisposition::NEW_FOREGROUND_TAB | WindowOpenDisposition::NEW_BACKGROUND_TAB) {
+                return post_open(&self.host, tab, url.to_string(), disposition);
             }
-            if let Some(host) = self.host.upgrade() {
-                host.borrow_mut().on_tab_metadata(self.tab, &url, &title);
+            0
+        }
+
+        fn on_render_process_terminated(
+            &self, _browser: Option<&mut Browser>, _status: TerminationStatus,
+            _error: i32, _message: Option<&CefString>,
+        ) {
+            if let Some(tab) = self.tab {
+                with_host(&self.host, |host| host.on_page_error(tab, "This tab stopped responding. Reload the page to try again.".into()));
             }
         }
     }
 }
 
-// ------------------------------------------------------------ downloads ----
+wrap_task! {
+    struct OpenLink {
+        host: Weak<RefCell<TabHost>>,
+        tab: TabId,
+        url: String,
+        foreground: bool,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            with_host(&self.host, |host| host.open_link(self.tab, &self.url, self.foreground));
+        }
+    }
+}
+
+fn post_open(
+    host: &Weak<RefCell<TabHost>>,
+    tab: TabId,
+    url: String,
+    disposition: WindowOpenDisposition,
+) -> i32 {
+    if !tabhost::is_web_url(&url) {
+        return 1;
+    }
+    let mut task = OpenLink::new(
+        host.clone(),
+        tab,
+        url,
+        disposition != WindowOpenDisposition::NEW_BACKGROUND_TAB,
+    );
+    post_task(ThreadId::UI, Some(&mut task));
+    1
+}
+
+wrap_life_span_handler! {
+    struct TabPopups {
+        tab: Option<TabId>,
+        host: Weak<RefCell<TabHost>>,
+        filter: SharedFilter,
+        enabled: Arc<AtomicBool>,
+        journal: Journal,
+        profile: PathBuf,
+        private: bool,
+    }
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _popup_id: i32, target_url: Option<&CefString>, _frame_name: Option<&CefString>,
+            disposition: WindowOpenDisposition, gesture: i32, _features: Option<&PopupFeatures>,
+            _window: Option<&mut WindowInfo>, client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            let url = target_url.map(ToString::to_string).unwrap_or_default();
+            if gesture != 1 || !(url.is_empty() || url == "about:blank" || tabhost::is_web_url(&url)) {
+                return 1;
+            }
+            if matches!(disposition, WindowOpenDisposition::NEW_FOREGROUND_TAB | WindowOpenDisposition::NEW_BACKGROUND_TAB) {
+                if let Some(tab) = self.tab {
+                    return post_open(&self.host, tab, url, disposition);
+                }
+            }
+            // A user-initiated window can retain its opener for sign-in flows.
+            // Its callbacks must not modify the parent tab's URL or title.
+            let Some(client) = client else { return 1 };
+            *client = Some(PopupClient::new(
+                self.host.clone(), self.filter.clone(), self.enabled.clone(),
+                self.journal.clone(), self.profile.clone(), self.private,
+            ));
+            0
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct TabDisplay { tab: TabId, host: Weak<RefCell<TabHost>> }
+    impl DisplayHandler {
+        fn on_address_change(
+            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>,
+        ) {
+            if let (Some(frame), Some(url)) = (frame, url) {
+                if frame.is_main() == 1 {
+                    with_host(&self.host, |host| host.on_tab_url(self.tab, &url.to_string()));
+                }
+            }
+        }
+
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(title) = title {
+                with_host(&self.host, |host| host.on_tab_title(self.tab, &title.to_string()));
+            }
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct TabLoad { tab: TabId, host: Weak<RefCell<TabHost>> }
+
+    impl LoadHandler {
+        fn on_loading_state_change(&self, _browser: Option<&mut Browser>, loading: i32, _back: i32, _forward: i32) {
+            with_host(&self.host, |host| host.on_loading(self.tab, loading == 1));
+        }
+
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, status: i32) {
+            if let Some(frame) = frame.filter(|frame| frame.is_main() == 1 && status > 0) {
+                let url = CefString::from(&frame.url()).to_string();
+                with_host(&self.host, |host| host.on_page_loaded(self.tab, &url));
+            }
+        }
+
+        fn on_load_error(
+            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error: Errorcode,
+            text: Option<&CefString>, failed_url: Option<&CefString>,
+        ) {
+            if error == Errorcode::ABORTED || !frame.is_some_and(|frame| frame.is_main() == 1) {
+                return;
+            }
+            let text = text.map(ToString::to_string).unwrap_or_default();
+            let message = if text.contains("ERR_CERT_") || text.contains("ERR_SSL_") {
+                format!("A secure connection could not be established ({text}).")
+            } else {
+                format!("The page could not load ({text}).")
+            };
+            with_host(&self.host, |host| {
+                if let Some(url) = failed_url { host.on_tab_url(self.tab, &url.to_string()); }
+                host.on_page_error(self.tab, message);
+            });
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct TabFind { tab: TabId, host: Weak<RefCell<TabHost>> }
+    impl FindHandler {
+        fn on_find_result(
+            &self, _browser: Option<&mut Browser>, _id: i32, count: i32, _rect: Option<&Rect>,
+            active: i32, final_update: i32,
+        ) {
+            if final_update == 1 {
+                with_host(&self.host, |host| host.find_result(self.tab, count, active));
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum PermissionCallback {
+    Media(MediaAccessCallback, u32),
+    Site(PermissionPromptCallback),
+}
+
+#[derive(Clone)]
+pub struct PermissionRequest {
+    pub tab: TabId,
+    pub cef_id: u64,
+    pub origin: String,
+    pub description: String,
+    callback: PermissionCallback,
+}
+
+impl PermissionRequest {
+    pub fn answer(&self, allow: bool) {
+        match &self.callback {
+            PermissionCallback::Media(callback, permissions) if allow => {
+                callback.cont(*permissions)
+            }
+            PermissionCallback::Media(callback, _) => callback.cancel(),
+            PermissionCallback::Site(callback) => callback.cont(if allow {
+                PermissionRequestResult::ACCEPT
+            } else {
+                PermissionRequestResult::DENY
+            }),
+        }
+    }
+}
+
+wrap_permission_handler! {
+    struct TabPermissions { tab: TabId, host: Weak<RefCell<TabHost>> }
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            origin: Option<&CefString>, requested: u32, callback: Option<&mut MediaAccessCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+            let camera = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw();
+            let mic = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
+            let description = match requested {
+                value if value == camera => "use your camera",
+                value if value == mic => "use your microphone",
+                value if value == (camera | mic) => "use your camera and microphone",
+                _ => { callback.cancel(); return 1; }
+            };
+            submit_permission(&self.host, PermissionRequest {
+                tab: self.tab, cef_id: u64::MAX, origin: origin.map(ToString::to_string).unwrap_or_default(),
+                description: description.to_owned(), callback: PermissionCallback::Media(callback.clone(), requested),
+            });
+            1
+        }
+
+        fn on_show_permission_prompt(
+            &self, _browser: Option<&mut Browser>, id: u64, origin: Option<&CefString>,
+            requested: u32, callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+            let description = [
+                (PermissionRequestTypes::GEOLOCATION, "see your location"),
+                (PermissionRequestTypes::NOTIFICATIONS, "show notifications"),
+                (PermissionRequestTypes::CLIPBOARD, "use the clipboard"),
+                (PermissionRequestTypes::MULTIPLE_DOWNLOADS, "download multiple files"),
+            ].iter().find_map(|(kind, label)| (requested == kind.get_raw()).then_some(*label));
+            let Some(description) = description else {
+                callback.cont(PermissionRequestResult::DENY);
+                return 1;
+            };
+            submit_permission(&self.host, PermissionRequest {
+                tab: self.tab, cef_id: id, origin: origin.map(ToString::to_string).unwrap_or_default(),
+                description: description.to_owned(), callback: PermissionCallback::Site(callback.clone()),
+            });
+            1
+        }
+
+        fn on_dismiss_permission_prompt(&self, _browser: Option<&mut Browser>, id: u64, _result: PermissionRequestResult) {
+            with_host(&self.host, |host| host.dismiss_permission(self.tab, id));
+        }
+    }
+}
+
+fn submit_permission(host: &Weak<RefCell<TabHost>>, request: PermissionRequest) {
+    if tabhost::is_web_url(&request.origin) {
+        if let Some(host) = host.upgrade() {
+            if let Ok(mut host) = host.try_borrow_mut() {
+                host.queue_permission(request);
+                return;
+            }
+        }
+    }
+    request.answer(false);
+}
 
 wrap_download_handler! {
-    struct TabDownloadHandler {
-        tab: TabId,
+    struct TabDownloads {
+        tab: Option<TabId>,
         host: Weak<RefCell<TabHost>>,
         journal: Journal,
-        profile_dir: PathBuf,
+        profile: PathBuf,
+        private: bool,
     }
 
     impl DownloadHandler {
         fn on_before_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            download_item: Option<&mut DownloadItem>,
-            suggested_name: Option<&CefString>,
-            callback: Option<&mut BeforeDownloadCallback>,
-        ) -> ::std::os::raw::c_int {
-            let (Some(item), Some(callback)) = (download_item, callback) else {
-                return 0;
-            };
-            let url = CefString::from(&item.url()).to_string();
-            let name = downloads::sanitize_filename(
-                &suggested_name.map(|s| s.to_string()).unwrap_or_default(),
-            );
-            let dir = downloads::download_dir(&self.profile_dir);
-            let target = downloads::unique_path(&dir, &name);
-            let target_str = target.to_string_lossy().into_owned();
-            // show_dialog = 0: accept immediately at the resolved path.
-            callback.cont(Some(&CefString::from(target_str.as_str())), 0);
-            self.journal
-                .record_download(&url, &target_str, item.total_bytes(), "started");
-            if let Some(host) = self.host.upgrade() {
-                host.borrow_mut().set_downloading(self.tab, true);
+            &self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>,
+            suggested: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>,
+        ) -> i32 {
+            let (Some(item), Some(callback)) = (item, callback) else { return 0 };
+            let mut download = LiveDownload::from_item(item, self.tab, self.private, None);
+            let name = downloads::sanitize_filename(&suggested.map(ToString::to_string).unwrap_or_default());
+            let dir = downloads::download_dir(&self.profile);
+            let target = self.host.upgrade().and_then(|host|
+                host.try_borrow().ok().map(|host| host.download_path(&dir, &name)))
+                .unwrap_or_else(|| downloads::unique_path(&dir, &name));
+            download.file = target.to_string_lossy().into_owned();
+            let path = CefString::from(download.file.as_str());
+            if !self.private {
+                self.journal.record_download(&download.url, &download.file, download.total, "started");
             }
-            eprintln!("[nikbrowse] downloading {url} -> {target_str}");
+            with_host(&self.host, |host| host.download_changed(item.id(), download));
+            callback.cont(Some(&path), 0);
             1
         }
 
         fn on_download_updated(
-            &self,
-            _browser: Option<&mut Browser>,
-            download_item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            &self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
-            let Some(item) = download_item else { return };
-            let state = if item.is_complete() == 1 {
-                Some("complete")
-            } else if item.is_canceled() == 1 {
-                Some("cancelled")
-            } else if item.is_interrupted() == 1 {
-                Some("interrupted")
-            } else {
-                None // progress tick: not journaled
-            };
-            let Some(state) = state else { return };
-            let url = CefString::from(&item.url()).to_string();
-            let file = CefString::from(&item.full_path()).to_string();
-            self.journal
-                .record_download(&url, &file, item.total_bytes(), state);
-            if let Some(host) = self.host.upgrade() {
-                host.borrow_mut().set_downloading(self.tab, false);
-            }
-            eprintln!("[nikbrowse] download {state}: {file}");
+            let Some(item) = item else { return };
+            let mut download = LiveDownload::from_item(item, self.tab, self.private, callback.cloned());
+            with_host(&self.host, |host| {
+                if download.file.is_empty() {
+                    download.file = host.download_file(item.id()).unwrap_or_default();
+                }
+                if !self.private && !download.active() && !download.file.is_empty() {
+                    self.journal.record_download(&download.url, &download.file, download.total, download.state);
+                }
+                host.download_changed(item.id(), download);
+            });
         }
     }
 }
-
-// -------------------------------------------------------------- client -----
 
 wrap_client! {
     pub struct BrowserClient {
         tab: TabId,
         host: Weak<RefCell<TabHost>>,
         filter: SharedFilter,
+        enabled: Arc<AtomicBool>,
         journal: Journal,
-        profile_dir: PathBuf,
+        profile: PathBuf,
+        private: bool,
     }
 
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(TabDisplayHandler::new(
-                self.tab,
-                self.host.clone(),
-                self.journal.clone(),
-            ))
+            Some(TabDisplay::new(self.tab, self.host.clone()))
         }
-
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(TabFind::new(self.tab, self.host.clone()))
+        }
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(TabLoad::new(self.tab, self.host.clone()))
+        }
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(TabPermissions::new(self.tab, self.host.clone()))
+        }
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(TabRequestHandler::new(self.filter.clone()))
+            Some(TabRequests::new(Some(self.tab), self.host.clone(), self.filter.clone(), self.enabled.clone()))
         }
-
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(TabPopups::new(Some(self.tab), self.host.clone(), self.filter.clone(), self.enabled.clone(),
+                self.journal.clone(), self.profile.clone(), self.private))
+        }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(TabDownloadHandler::new(
-                self.tab,
-                self.host.clone(),
-                self.journal.clone(),
-                self.profile_dir.clone(),
-            ))
+            Some(TabDownloads::new(Some(self.tab), self.host.clone(), self.journal.clone(), self.profile.clone(), self.private))
+        }
+    }
+}
+
+wrap_client! {
+    struct PopupClient {
+        host: Weak<RefCell<TabHost>>,
+        filter: SharedFilter,
+        enabled: Arc<AtomicBool>,
+        journal: Journal,
+        profile: PathBuf,
+        private: bool,
+    }
+
+    impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(TabRequests::new(None, self.host.clone(), self.filter.clone(), self.enabled.clone()))
+        }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(TabPopups::new(None, self.host.clone(), self.filter.clone(), self.enabled.clone(),
+                self.journal.clone(), self.profile.clone(), self.private))
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(TabDownloads::new(None, self.host.clone(), self.journal.clone(), self.profile.clone(), self.private))
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct DeckRequests;
+    impl RequestHandler {
+        fn on_before_browse(
+            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
+            request: Option<&mut Request>, _gesture: i32, _redirect: i32,
+        ) -> i32 {
+            let trusted = frame.is_some_and(|frame| frame.is_main() == 1)
+                && request.is_some_and(|request| CefString::from(&request.url()).to_string() == deck::URL);
+            i32::from(!trusted)
+        }
+    }
+}
+
+wrap_client! {
+    pub struct DeckClient { host: Weak<RefCell<TabHost>>, journal: Journal, profile: PathBuf }
+    impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> { Some(DeckRequests::new()) }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(TabDownloads::new(None, self.host.clone(), self.journal.clone(), self.profile.clone(), false))
         }
 
-        // Deck bridge, browser side (UI thread): `nb.invoke` from the
-        // renderer → TabHost → `nb.reply` back to the calling frame.
         fn on_process_message_received(
-            &self,
-            _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            source_process: ProcessId,
-            message: Option<&mut ProcessMessage>,
-        ) -> ::std::os::raw::c_int {
-            if source_process != ProcessId::RENDERER {
+            &self, browser: Option<&mut Browser>, frame: Option<&mut Frame>,
+            source: ProcessId, message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            let (Some(browser), Some(frame), Some(message), Some(host)) =
+                (browser, frame, message, self.host.upgrade()) else { return 0 };
+            if source != ProcessId::RENDERER || !deck::is_deck_frame(frame)
+                || CefString::from(&message.name()).to_string() != ipc::MSG_INVOKE {
                 return 0;
             }
-            let Some(message) = message else { return 0 };
-            if CefString::from(&message.name()).to_string() != ipc::MSG_INVOKE {
-                return 0;
-            }
-            let Some(list) = message.argument_list() else { return 0 };
-            let id = list.int(0);
-            let cmd = CefString::from(&list.string(1)).to_string();
-            let args = CefString::from(&list.string(2)).to_string();
-
-            let (ok, body) = match self.host.upgrade() {
-                Some(host) => match host.borrow_mut().handle_ipc(&cmd, &args) {
-                    Ok(json) => (1, json),
-                    Err(e) => (0, ipc::error_json(&e)),
-                },
-                None => (0, ipc::error_json("shell is shutting down")),
+            let Ok(mut host) = host.try_borrow_mut() else { return 0 };
+            if !host.owns_deck(browser) { return 0; }
+            let Some(args) = message.argument_list() else { return 0 };
+            let id = args.int(0);
+            let name = CefString::from(&args.string(1)).to_string();
+            let payload = CefString::from(&args.string(2)).to_string();
+            let (ok, reply_body) = match host.handle_ipc(&name, &payload) {
+                Ok(data) => (1, data),
+                Err(error) => (0, serde_json::json!({"error": error}).to_string()),
             };
-
-            let reply_name = CefString::from(ipc::MSG_REPLY);
-            if let (Some(frame), Some(mut reply)) =
-                (frame, process_message_create(Some(&reply_name)))
-            {
-                if let Some(list) = reply.argument_list() {
-                    list.set_size(3);
-                    list.set_int(0, id);
-                    list.set_bool(1, ok);
-                    list.set_string(2, Some(&CefString::from(body.as_str())));
+            drop(host);
+            if let Some(mut reply) = process_message_create(Some(&CefString::from(ipc::MSG_REPLY))) {
+                if let Some(fields) = reply.argument_list() {
+                    fields.set_size(3);
+                    fields.set_int(0, id);
+                    fields.set_bool(1, ok);
+                    fields.set_string(2, Some(&CefString::from(reply_body.as_str())));
                 }
                 frame.send_process_message(ProcessId::RENDERER, Some(&mut reply));
             }

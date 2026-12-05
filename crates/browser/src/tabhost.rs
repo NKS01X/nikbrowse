@@ -579,7 +579,14 @@ impl TabHost {
         let result = match name {
             "ping" => json!({"pong": true, "version": env!("CARGO_PKG_VERSION")}),
             "stats" => {
-                json!({"blocked": blocking::blocked_count(), "tabs": self.mgr.len(), "active": self.mgr.active().map(|id| id.0)})
+                let website_visible = self
+                    .mgr
+                    .active()
+                    .and_then(|id| self.views.get(&id))
+                    .and_then(|view| view.overlay.as_ref())
+                    .is_some_and(|overlay| overlay.is_drawn() == 1);
+                json!({"blocked": blocking::blocked_count(), "tabs": self.mgr.len(),
+                    "active": self.mgr.active().map(|id| id.0), "websiteVisible": website_visible})
             }
             "tab.list" => self.snapshot(),
             "tab.new" => {
@@ -1085,13 +1092,8 @@ impl TabHost {
     }
 
     fn set_visible(&self, id: TabId, visible: bool) {
-        if let Some(view) = self.views.get(&id) {
-            if let Some(overlay) = &view.overlay {
-                overlay.set_visible(i32::from(visible));
-            }
-            if let Some(host) = view.view.browser().and_then(|browser| browser.host()) {
-                host.was_hidden(i32::from(!visible));
-            }
+        if let Some(overlay) = self.views.get(&id).and_then(|view| view.overlay.as_ref()) {
+            overlay.set_visible(i32::from(visible));
         }
     }
 

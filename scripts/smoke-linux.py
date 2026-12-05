@@ -176,8 +176,9 @@ def main():
             )
             first = browser.open_target(base + "/")
             assert first.evaluate("typeof window.__nikbrowseSend === 'undefined'"), "Website has Deck privileges"
-            eventually("persistent browser controls", lambda: deck.evaluate(
-                "!document.querySelector('#titlebar').hidden && !document.querySelector('#nativeSurface').hidden"
+            eventually("persistent browser controls and visible website view", lambda: (
+                deck.evaluate("!document.querySelector('#titlebar').hidden")
+                and deck.api("stats").get("websiteVisible")
             ))
             assert first.click("#next")
             second = browser.open_target(base + "/second")

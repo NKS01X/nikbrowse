@@ -100,6 +100,23 @@ fn main() {
     // Must be first: pins the CEF API version used by this binary.
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let subprocess = arguments.iter().any(|arg| {
+        arg.to_str()
+            .is_some_and(|value| value.starts_with("--type="))
+    });
+    if !subprocess {
+        if let Some(option) = arguments
+            .iter()
+            .filter_map(|arg| arg.to_str())
+            .find(|arg| arg.starts_with("--") && switches::is_forbidden(arg))
+        {
+            let name = option.split('=').next().unwrap_or(option);
+            eprintln!("NikBrowse does not support the security-disabling option {name}");
+            std::process::exit(2);
+        }
+    }
+
     let args = args::Args::new();
 
     // The profile dir is needed by the browser process handler, so resolve

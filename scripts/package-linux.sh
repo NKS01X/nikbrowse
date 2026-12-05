@@ -87,7 +87,7 @@ PRERM
 chmod 755 "$pkg/DEBIAN/"{postinst,prerm}
 find "$pkg" -type d -exec chmod 755 {} +
 package="rustbrowser_${version}_amd64.deb"
-dpkg-deb -Zxz --root-owner-group --build "$pkg" "$output/$package"
+dpkg-deb -Zxz -z3 --threads-max=2 --root-owner-group --build "$pkg" "$output/$package"
 (
   cd "$output"
   files=("$package")

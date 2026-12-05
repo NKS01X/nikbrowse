@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CEF_VERSION: "156.6.0"
@@ -87,7 +87,9 @@ jobs:
           xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
 
       - name: Upload Ubuntu package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nikbrowse-ubuntu-24.04-amd64
           path: dist/
+          if-no-files-found: ignore

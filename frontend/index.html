@@ -131,6 +131,7 @@
           <button type="button" role="menuitem" data-browser-action="zoomIn" aria-label="Zoom in">+</button>
         </div>
         <button type="button" role="menuitem" class="native-only" data-browser-action="print">Print page <kbd>Ctrl P</kbd></button>
+        <button type="button" role="menuitem" class="native-only" data-browser-action="fullscreen">Toggle fullscreen <kbd>F11</kbd></button>
         <div role="separator"></div>
         <button type="button" role="menuitem" data-browser-action="bookmarks">Bookmarks</button>
         <button type="button" role="menuitem" data-browser-action="history">History</button>
@@ -208,6 +209,7 @@
         <div class="surface-actions">
           <button class="ghost-btn small" id="insCopyLink">Copy link</button>
           <button class="ghost-btn small" id="insBookmark">Bookmark</button>
+          <button class="ghost-btn small" id="readLater">Read later</button>
           <button class="ghost-btn small" id="insOpenWeb">Open in new tab</button>
         </div>
       </div>
@@ -217,6 +219,16 @@
         <div class="pulse-total"><b id="pulseTotal">0</b><span>trackers &amp; ads blocked this session</span></div>
         <div class="pulse-bars" id="pulseBars"></div>
         <p class="card-footnote preview-only">Simulated in the web preview.</p>
+      </div>
+
+      <div class="insight-card native-only" id="siteControls" hidden>
+        <div class="card-title">Site controls</div>
+        <div class="site-controls">
+          <button class="ghost-btn small" id="siteBlocking">Pause blocking for this site</button>
+          <button class="ghost-btn small" id="resetPermissions">Reset this site’s permissions</button>
+          <button class="ghost-btn small" id="clearSiteData">Clear this site’s data</button>
+          <label>Move tab to workspace <select id="moveWorkspace" aria-label="Move tab to workspace"></select></label>
+        </div>
       </div>
 
       <div class="insight-card notes-card">

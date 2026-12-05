@@ -47,8 +47,8 @@ NB.store = (() => {
     };
   }
 
-  let state = loadRaw();
-  if (!state) state = freshState();
+  const saved = loadRaw();
+  let state = saved || freshState();
 
   /* migration guard for older payloads */
   state.settings = Object.assign(structuredClone(seed.defaults.settings), state.settings || {});
@@ -63,6 +63,7 @@ NB.store = (() => {
     state.bookmarks = [];
     state.history = [];
     state.downloads = [];
+    if (!saved) state.queue = [];
   }
 
   function adoptTabs(tabs, active) {

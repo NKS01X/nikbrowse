@@ -1,8 +1,0 @@
-Package: rustbrowser
-Version: 0.1.0
-Section: utils
-Priority: optional
-Architecture: amd64
-Depends: libc6
-Description: Rust browser based on CEF Views
- A fast, minimal browser built with Rust and CEF 156.6.0

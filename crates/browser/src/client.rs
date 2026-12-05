@@ -4,15 +4,13 @@ use cef::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Weak;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::{Arc, RwLock};
 use tabs::TabId;
 
 use crate::blocking::{self, SharedFilter};
 use crate::downloads::{self, LiveDownload};
 use crate::journal::Journal;
+use crate::session::Preferences;
 use crate::tabhost::{self, TabHost};
 use crate::{deck, ipc};
 
@@ -27,7 +25,7 @@ fn with_host(host: &Weak<RefCell<TabHost>>, action: impl FnOnce(&mut TabHost)) {
 wrap_resource_request_handler! {
     struct BlockingResourceHandler {
         filter: SharedFilter,
-        enabled: Arc<AtomicBool>,
+        prefs: Arc<RwLock<Preferences>>,
     }
 
     impl ResourceRequestHandler {
@@ -39,23 +37,30 @@ wrap_resource_request_handler! {
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            if !self.enabled.load(Ordering::Relaxed) { return ReturnValue::CONTINUE; }
             let Some(request) = request else {
                 return ReturnValue::CONTINUE;
             };
             let url = CefString::from(&request.url()).to_string();
+            let main = browser.and_then(|browser| browser.main_frame())
+                .map(|frame| CefString::from(&frame.url()).to_string()).filter(|url| !url.is_empty());
+            let top_level = if request.resource_type() == ResourceType::MAIN_FRAME {
+                &url
+            } else {
+                main.as_ref().unwrap_or(&url)
+            };
+            if let Ok(prefs) = self.prefs.read() {
+                if !prefs.blocking || (!prefs.exceptions.is_empty() &&
+                    tabhost::web_origin(top_level).is_some_and(|origin| prefs.exceptions.contains(&origin))) {
+                    return ReturnValue::CONTINUE;
+                }
+            }
             // The frame's URL is the source for first/third-party matching;
             // on the very first main-frame load it is still empty, so fall
             // back to the browser's main frame, then to the request itself.
             let source = frame
                 .map(|f| CefString::from(&f.url()).to_string())
                 .filter(|u| !u.is_empty())
-                .or_else(|| {
-                    browser
-                        .and_then(|b| b.main_frame())
-                        .map(|f| CefString::from(&f.url()).to_string())
-                })
-                .filter(|u| !u.is_empty())
+                .or(main)
                 .unwrap_or_else(|| url.clone());
             let rtype = blocking::request_type_str(request.resource_type());
             let blocked = self
@@ -78,7 +83,7 @@ wrap_request_handler! {
         tab: Option<TabId>,
         host: Weak<RefCell<TabHost>>,
         filter: SharedFilter,
-        enabled: Arc<AtomicBool>,
+        prefs: Arc<RwLock<Preferences>>,
     }
 
     impl RequestHandler {
@@ -87,7 +92,7 @@ wrap_request_handler! {
             _request: Option<&mut Request>, _navigation: i32, _download: i32,
             _initiator: Option<&CefString>, _disable_default: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            Some(BlockingResourceHandler::new(self.filter.clone(), self.enabled.clone()))
+            Some(BlockingResourceHandler::new(self.filter.clone(), self.prefs.clone()))
         }
 
         fn on_before_browse(
@@ -159,7 +164,7 @@ wrap_life_span_handler! {
         tab: Option<TabId>,
         host: Weak<RefCell<TabHost>>,
         filter: SharedFilter,
-        enabled: Arc<AtomicBool>,
+        prefs: Arc<RwLock<Preferences>>,
         journal: Journal,
         profile: PathBuf,
         private: bool,
@@ -187,7 +192,7 @@ wrap_life_span_handler! {
             // Its callbacks must not modify the parent tab's URL or title.
             let Some(client) = client else { return 1 };
             *client = Some(PopupClient::new(
-                self.host.clone(), self.filter.clone(), self.enabled.clone(),
+                self.host.clone(), self.filter.clone(), self.prefs.clone(),
                 self.journal.clone(), self.profile.clone(), self.private,
             ));
             0
@@ -371,6 +376,15 @@ wrap_download_handler! {
     }
 
     impl DownloadHandler {
+        fn can_download(
+            &self, _browser: Option<&mut Browser>, url: Option<&CefString>, _method: Option<&CefString>,
+        ) -> i32 {
+            i32::from(url.is_some_and(|url| {
+                let url = url.to_string();
+                tabhost::is_web_url(&url) || url.starts_with("blob:") || url.starts_with("data:")
+            }))
+        }
+
         fn on_before_download(
             &self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>,
             suggested: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>,
@@ -411,18 +425,49 @@ wrap_download_handler! {
     }
 }
 
+const OPEN_LINK_TAB: i32 = 26_501;
+
+wrap_context_menu_handler! {
+    struct TabContextMenu { tab: TabId, host: Weak<RefCell<TabHost>> }
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>,
+        ) {
+            let (Some(params), Some(model)) = (params, model) else { return };
+            let link = CefString::from(&params.link_url()).to_string();
+            if tabhost::is_web_url(&link) {
+                model.insert_item_at(0, OPEN_LINK_TAB, Some(&CefString::from("Open link in new tab")));
+            }
+        }
+
+        fn on_context_menu_command(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>, command: i32, _flags: EventFlags,
+        ) -> i32 {
+            if command != OPEN_LINK_TAB { return 0; }
+            let Some(params) = params else { return 0 };
+            let link = CefString::from(&params.link_url()).to_string();
+            post_open(&self.host, self.tab, link, WindowOpenDisposition::NEW_BACKGROUND_TAB)
+        }
+    }
+}
+
 wrap_client! {
     pub struct BrowserClient {
         tab: TabId,
         host: Weak<RefCell<TabHost>>,
         filter: SharedFilter,
-        enabled: Arc<AtomicBool>,
+        prefs: Arc<RwLock<Preferences>>,
         journal: Journal,
         profile: PathBuf,
         private: bool,
     }
 
     impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(TabContextMenu::new(self.tab, self.host.clone()))
+        }
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(TabDisplay::new(self.tab, self.host.clone()))
         }
@@ -436,10 +481,10 @@ wrap_client! {
             Some(TabPermissions::new(self.tab, self.host.clone()))
         }
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(TabRequests::new(Some(self.tab), self.host.clone(), self.filter.clone(), self.enabled.clone()))
+            Some(TabRequests::new(Some(self.tab), self.host.clone(), self.filter.clone(), self.prefs.clone()))
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(TabPopups::new(Some(self.tab), self.host.clone(), self.filter.clone(), self.enabled.clone(),
+            Some(TabPopups::new(Some(self.tab), self.host.clone(), self.filter.clone(), self.prefs.clone(),
                 self.journal.clone(), self.profile.clone(), self.private))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
@@ -452,7 +497,7 @@ wrap_client! {
     struct PopupClient {
         host: Weak<RefCell<TabHost>>,
         filter: SharedFilter,
-        enabled: Arc<AtomicBool>,
+        prefs: Arc<RwLock<Preferences>>,
         journal: Journal,
         profile: PathBuf,
         private: bool,
@@ -460,10 +505,10 @@ wrap_client! {
 
     impl Client {
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(TabRequests::new(None, self.host.clone(), self.filter.clone(), self.enabled.clone()))
+            Some(TabRequests::new(None, self.host.clone(), self.filter.clone(), self.prefs.clone()))
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(TabPopups::new(None, self.host.clone(), self.filter.clone(), self.enabled.clone(),
+            Some(TabPopups::new(None, self.host.clone(), self.filter.clone(), self.prefs.clone(),
                 self.journal.clone(), self.profile.clone(), self.private))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
@@ -486,10 +531,28 @@ wrap_request_handler! {
     }
 }
 
+wrap_drag_handler! {
+    struct DeckDrag { host: Weak<RefCell<TabHost>> }
+    impl DragHandler {
+        fn on_draggable_regions_changed(
+            &self, browser: Option<&mut Browser>, frame: Option<&mut Frame>,
+            regions: Option<&[DraggableRegion]>,
+        ) {
+            let (Some(browser), Some(frame)) = (browser, frame) else { return };
+            if deck::is_deck_frame(frame) {
+                with_host(&self.host, |host| {
+                    if host.owns_deck(browser) { host.set_draggable_regions(regions); }
+                });
+            }
+        }
+    }
+}
+
 wrap_client! {
     pub struct DeckClient { host: Weak<RefCell<TabHost>>, journal: Journal, profile: PathBuf }
     impl Client {
         fn request_handler(&self) -> Option<RequestHandler> { Some(DeckRequests::new()) }
+        fn drag_handler(&self) -> Option<DragHandler> { Some(DeckDrag::new(self.host.clone())) }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(TabDownloads::new(None, self.host.clone(), self.journal.clone(), self.profile.clone(), false))
         }

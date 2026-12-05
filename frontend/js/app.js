@@ -351,6 +351,7 @@ window.NB = window.NB || {};
       notes.value = tab?.private ? "" : store.state.notes[d] || "";
     }
     notes.disabled = !!tab?.private;
+    $("#readLater").disabled = builtin || !!tab?.private;
     notes.dataset.domain = d;
     $("#notesDomainTag").textContent = d;
     const badge = $("#insDomainBadge");
@@ -365,6 +366,10 @@ window.NB = window.NB || {};
     const active = store.activeTab();
     $("#insTrackers").textContent = String(active?.trackers || 0);
     $("#insEmbed").textContent = builtin ? "Built-in" : native ? "Native page" : "Embedded preview";
+    $("#siteControls").hidden = !native || tab.blocking == null;
+    $("#siteBlocking").disabled = !tab.blockingGlobal || !!tab.private;
+    $("#siteBlocking").textContent = tab.blocking ? "Pause blocking for this site" : "Enable blocking for this site";
+    $("#moveWorkspace").value = tab.orbit;
 
     /* nav buttons */
     const nav = tabStack(tab);
@@ -421,7 +426,12 @@ window.NB = window.NB || {};
       const local = /^(localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(query);
       try { return new URL((local ? "http://" : "https://") + query).href; } catch { /* Use search. */ }
     }
-    return "https://duckduckgo.com/?q=" + encodeURIComponent(query);
+    const providers = {
+      duckduckgo: "https://duckduckgo.com/?q=",
+      google: "https://www.google.com/search?q=",
+      brave: "https://search.brave.com/search?q=",
+    };
+    return (providers[store.state.settings.searchProvider] || providers.duckduckgo) + encodeURIComponent(query);
   };
 
   function submitCommand(raw) {
@@ -806,6 +816,19 @@ window.NB = window.NB || {};
     $("#openWebBtn").addEventListener("click", openCurrentOnWeb);
     $("#insightToggleBtn").addEventListener("click", toggleInsight);
     $("#insCopyLink").addEventListener("click", copyCurrentLink);
+    $("#readLater").addEventListener("click", () => {
+      const tab = store.activeTab();
+      if (!tab || tab.private || !/^https?:/i.test(tab.url)) return;
+      if (store.state.queue.some(item => item.url === tab.url)) {
+        toast("Already on your reading list");
+        return;
+      }
+      store.state.queue.unshift({
+        id: crypto.randomUUID(), title: tab.title, url: tab.url, source: domainOf(tab.url), done: false,
+      });
+      store.save();
+      toast("Added to your reading list");
+    });
     $("#insBookmark").addEventListener("click", toggleBookmarkCurrent);
     $("#insOpenWeb").addEventListener("click", openCurrentOnWeb);
     $("#fallbackOpenWeb").addEventListener("click", openCurrentOnWeb);
@@ -814,6 +837,20 @@ window.NB = window.NB || {};
     $("#commandInput").addEventListener("focus", (e) => e.target.select());
 
     $("#privateTabBtn").addEventListener("click", () => nativeAction("tab.new", { private: true }).then(refocusAddress));
+    $("#siteBlocking").addEventListener("click", () => nativeAction("site.blocking.toggle"));
+    $("#resetPermissions").addEventListener("click", () => nativeAction("site.permissions.reset")
+      .then(result => { if (result) toast("Site permissions reset"); }));
+    $("#clearSiteData").addEventListener("click", () => {
+      if (confirm("Clear this site’s stored data? You may be signed out.")) {
+        nativeAction("site.data.clear").then(result => { if (result) toast("Clearing site data"); });
+      }
+    });
+    const workspace = $("#moveWorkspace");
+    workspace.replaceChildren(...NB_SEED.orbits.map(orbit => new Option(orbit.label, orbit.id)));
+    workspace.addEventListener("change", () => {
+      const tab = store.activeTab();
+      if (tab) updateTab(tab.id, { orbit: workspace.value });
+    });
     bindBrowserMenu();
     $("#insNotes").addEventListener("input", (e) => {
       const d = e.target.dataset.domain; if (!d) return;
@@ -898,6 +935,7 @@ window.NB = window.NB || {};
       zoomReset: () => setZoom(1),
       zoomIn: () => setZoom(zoom + 0.1),
       print: () => nativeAction("tab.print"),
+      fullscreen: () => nativeAction("window.fullscreen"),
       devtools: () => nativeAction("tab.devtools"),
       bookmarks: () => navigate("nimrod://library"),
       history: () => navigate("nimrod://timeline"),
@@ -995,10 +1033,9 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── go ───────────────────────── */
   function boot() {
-    if (native) {
-      store.useNative();
-      $("#insight").classList.add("collapsed");
-    }
+    $("#insight").classList.add("collapsed");
+    $("#insightToggleBtn").setAttribute("aria-expanded", "false");
+    if (native) store.useNative();
     applySettings();
     bindChrome();
     renderAll();

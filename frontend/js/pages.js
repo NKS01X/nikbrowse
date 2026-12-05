@@ -95,12 +95,14 @@ NB.pages = (() => {
             <div class="home-panel">
               <h3>Reading queue <a href="nimrod://library" data-nav>Library →</a></h3>
               <div class="queue-list">
-                ${s.queue.map(q => `
-                  <label class="queue-item ${q.done ? "done" : ""}" data-qid="${esc(q.id)}">
-                    <input type="checkbox" ${q.done ? "checked" : ""} />
-                    <span class="queue-title">${esc(q.title)}</span>
+                ${s.queue.length ? s.queue.map(q => `
+                  <div class="queue-item ${q.done ? "done" : ""}" data-qid="${esc(q.id)}">
+                    <input type="checkbox" aria-label="Mark ${esc(q.title)} as read" ${q.done ? "checked" : ""} />
+                    ${q.url ? `<button type="button" class="queue-title" data-queue-url="${esc(q.url)}">${esc(q.title)}</button>` :
+                      `<span class="queue-title">${esc(q.title)}</span>`}
                     <span class="queue-source">${esc(q.source)}</span>
-                  </label>`).join("")}
+                    <button type="button" class="queue-remove" aria-label="Remove ${esc(q.title)} from reading list">${icon("x", 13)}</button>
+                  </div>`).join("") : '<p class="queue-empty">Use Read later in the page’s Insight panel to save an article.</p>'}
               </div>
             </div>
           </div>`}
@@ -116,6 +118,12 @@ NB.pages = (() => {
     el.querySelectorAll("[data-nav]").forEach(a => a.addEventListener("click", (e) => { e.preventDefault(); api.navigate(a.getAttribute("href")); }));
 
     el.querySelectorAll(".queue-item").forEach(item => {
+      item.querySelector("[data-queue-url]")?.addEventListener("click", event => api.navigate(event.currentTarget.dataset.queueUrl));
+      item.querySelector(".queue-remove").addEventListener("click", () => {
+        s.queue = s.queue.filter(entry => entry.id !== item.dataset.qid);
+        NB.store.save();
+        home(el, api);
+      });
       item.querySelector("input").addEventListener("change", (e) => {
         const q = s.queue.find(q => q.id === item.dataset.qid);
         if (q) { q.done = e.target.checked; NB.store.save(); item.classList.toggle("done", q.done); }
@@ -488,6 +496,15 @@ NB.pages = (() => {
               </div>
             </section>
             <section class="settings-card">
+              <h3>Search</h3>
+              <label class="setting-row"><div><b>Default search engine</b></div>
+                <select id="searchProvider" aria-label="Default search engine">
+                  ${[["duckduckgo", "DuckDuckGo"], ["google", "Google"], ["brave", "Brave Search"]].map(([key, name]) =>
+                    `<option value="${key}" ${(set.searchProvider || "duckduckgo") === key ? "selected" : ""}>${name}</option>`).join("")}
+                </select>
+              </label>
+            </section>
+            <section class="settings-card">
               <h3>On startup</h3>
               <div class="setting-row">
                 <div><b>Open on launch</b></div>
@@ -496,6 +513,11 @@ NB.pages = (() => {
                   <button data-startup-opt="restore" class="${set.startup === "restore" ? "active" : ""}">Previous tabs</button>
                 </div>
               </div>
+              ${api.native ? `<label class="setting-row">
+                <div><b>Memory saver</b><small>Inactive tabs may reload when you switch back.</small></div>
+                <span class="switch"><input id="memorySaver" type="checkbox" ${set.memorySaver ? "checked" : ""} />
+                  <span class="switch-track"></span><span class="switch-thumb"></span></span>
+              </label>` : ""}
             </section>
             ${api.native ? `
               <section class="settings-card">
@@ -527,12 +549,21 @@ NB.pages = (() => {
       };
       el.querySelectorAll("[data-theme-opt]").forEach(button => button.addEventListener("click", () => { api.setTheme(button.dataset.themeOpt); render(); }));
       el.querySelectorAll("[data-accent-opt]").forEach(button => button.addEventListener("click", () => { api.setAccent(button.dataset.accentOpt); render(); }));
+      el.querySelector("#searchProvider").addEventListener("change", event => {
+        set.searchProvider = event.currentTarget.value;
+        NB.store.save();
+      });
       el.querySelectorAll("[data-startup-opt]").forEach(button => button.addEventListener("click", () => refresh(async () => {
         const choice = button.dataset.startupOpt;
         if (api.native) await api.invoke("preferences.update", { restore_session: choice === "restore" });
         set.startup = choice;
         NB.store.save(); render();
       }, button)));
+      el.querySelector("#memorySaver")?.addEventListener("change", event => {
+        const input = event.currentTarget;
+        api.invoke("preferences.update", { memory_saver: input.checked }).then(() => { set.memorySaver = input.checked; })
+          .catch(error => { input.checked = !!set.memorySaver; api.toast(error.message); });
+      });
       el.querySelector("#blockingSetting")?.addEventListener("change", event => {
         const input = event.currentTarget;
         api.invoke("preferences.update", { blocking: input.checked }).then(() => { set.blockTrackers = input.checked; })
@@ -564,9 +595,10 @@ NB.pages = (() => {
     render();
     if (api.native) api.invoke("preferences.get").then(prefs => {
       const choice = prefs.restore_session ? "restore" : "home";
-      if (set.startup === choice && set.blockTrackers === prefs.blocking) return;
+      if (set.startup === choice && set.blockTrackers === prefs.blocking && !!set.memorySaver === !!prefs.memory_saver) return;
       set.startup = choice;
       set.blockTrackers = prefs.blocking;
+      set.memorySaver = !!prefs.memory_saver;
       if (el.querySelector("[data-settings-page]")?.settingsStamp === stamp) render();
     }).catch(error => api.toast(error.message));
   }

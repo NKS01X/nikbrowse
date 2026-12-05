@@ -63,7 +63,9 @@ class Target:
         self.ws.send(json.dumps({
             "id": self.counter,
             "method": "Runtime.evaluate",
-            "params": {"expression": expression, "returnByValue": True, "awaitPromise": True},
+            "params": {
+                "expression": expression, "returnByValue": True, "awaitPromise": True, "userGesture": True,
+            },
         }))
         while True:
             result = json.loads(self.ws.recv())
@@ -196,10 +198,21 @@ def main():
                 row.get("state") == "complete"
                 for row in deck.api("records.list", {"kind": "downloads"})["records"]
             ))
+            first.evaluate('document.cookie = "regular_profile=1; SameSite=Lax"')
+            assert first.click("#new")
+            opened = browser.open_target(base + "/second")
+            opened.close()
+            eventually("new native tab", lambda: len(deck.api("tab.list")["tabs"]) == 2)
+            tab = next(tab for tab in deck.api("tab.list")["tabs"] if tab["url"] == base + "/second")
+            deck.api("tab.close", {"id": tab["id"]})
             first.close()
             assert deck.click("#pageMenuBtn")
             assert deck.click('[data-browser-action="private"]')
             eventually("private tab shown", lambda: deck.evaluate("document.body.classList.contains('private-tab')"))
+            deck.api("tab.navigate", {"url": base + "/private"})
+            private = browser.open_target(base + "/private")
+            assert "regular_profile" not in (private.evaluate("document.cookie") or "")
+            private.close()
             deck.close()
             browser.stop(abrupt=True)
             deck = browser.start()

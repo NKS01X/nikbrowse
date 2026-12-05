@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -44,11 +45,13 @@ pub struct Session {
     pub tabs: Vec<SavedTab>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Preferences {
     pub restore_session: bool,
     pub blocking: bool,
+    pub memory_saver: bool,
+    pub exceptions: BTreeSet<String>,
 }
 
 impl Default for Preferences {
@@ -56,6 +59,8 @@ impl Default for Preferences {
         Self {
             restore_session: true,
             blocking: true,
+            memory_saver: false,
+            exceptions: BTreeSet::new(),
         }
     }
 }

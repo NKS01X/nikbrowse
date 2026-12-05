@@ -6,8 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, RwLock};
 use std::time::{Duration, Instant};
 use tabs::{pressure, Action, Config, Snapshot, TabId, TabManager};
 
@@ -38,10 +37,20 @@ const ZOOM_RESET: i32 = 1013;
 const REOPEN: i32 = 1014;
 const PRIVATE_TAB: i32 = 1015;
 const PRINT: i32 = 1016;
+const FULLSCREEN: i32 = 1017;
 const TAB_INDEX: i32 = 1100;
 
 pub fn is_web_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
+pub fn web_origin(url: &str) -> Option<String> {
+    if !is_web_url(url) {
+        return None;
+    }
+    url::Url::parse(url)
+        .ok()
+        .map(|url| url.origin().ascii_serialization())
 }
 
 fn is_tab_url(url: &str) -> bool {
@@ -72,7 +81,7 @@ pub struct TabHost {
     t0: Instant,
     filter: SharedFilter,
     refresh_filters: Option<mpsc::SyncSender<()>>,
-    blocking_enabled: Arc<AtomicBool>,
+    blocking_prefs: Arc<RwLock<Preferences>>,
     profile_dir: PathBuf,
     journal: Journal,
     prefs: Preferences,
@@ -102,7 +111,7 @@ impl TabHost {
                 t0: Instant::now(),
                 filter,
                 refresh_filters,
-                blocking_enabled: Arc::new(AtomicBool::new(prefs.blocking)),
+                blocking_prefs: Arc::new(RwLock::new(prefs.clone())),
                 journal: Journal::new(&profile_dir),
                 profile_dir,
                 prefs,
@@ -203,6 +212,12 @@ impl TabHost {
             .as_ref()
             .and_then(ImplBrowserView::browser)
             .is_some_and(|deck| deck.identifier() == browser.identifier())
+    }
+
+    pub fn set_draggable_regions(&self, regions: Option<&[DraggableRegion]>) {
+        if let Some(window) = &self.window {
+            window.set_draggable_regions(regions);
+        }
     }
 
     fn active_stream(&self) -> Stream {
@@ -735,16 +750,81 @@ impl TabHost {
             }
             "preferences.get" => json!(&self.prefs),
             "preferences.update" => {
+                let mut prefs = self.prefs.clone();
                 if let Some(value) = args["restore_session"].as_bool() {
-                    self.prefs.restore_session = value;
+                    prefs.restore_session = value;
                 }
                 if let Some(value) = args["blocking"].as_bool() {
-                    self.prefs.blocking = value;
-                    self.blocking_enabled.store(value, Ordering::Relaxed);
+                    prefs.blocking = value;
                 }
-                session::write(&self.profile_dir, PREFERENCES, &self.prefs)
-                    .map_err(|err| err.to_string())?;
+                if let Some(value) = args["memory_saver"].as_bool() {
+                    prefs.memory_saver = value;
+                }
+                self.update_preferences(prefs)?;
                 json!(&self.prefs)
+            }
+            "site.blocking.toggle" => {
+                let id = self.mgr.active().ok_or("No active tab")?;
+                if self.is_private(id) {
+                    return Err("Site exceptions are managed in regular tabs.".into());
+                }
+                let (_, origin) = self.active_site()?;
+                let mut prefs = self.prefs.clone();
+                if !prefs.exceptions.remove(&origin) {
+                    prefs.exceptions.insert(origin);
+                }
+                self.update_preferences(prefs)?;
+                if let Some(browser) = self.active_browser() {
+                    browser.reload();
+                }
+                json!({})
+            }
+            "site.data.clear" => {
+                let (browser, origin) = self.active_site()?;
+                let host = browser.host().ok_or("Page is unavailable")?;
+                let mut params =
+                    dictionary_value_create().ok_or("Could not create site data request")?;
+                params.set_string(
+                    Some(&CefString::from("origin")),
+                    Some(&CefString::from(origin.as_str())),
+                );
+                params.set_string(
+                    Some(&CefString::from("storageTypes")),
+                    Some(&CefString::from("all")),
+                );
+                if host.execute_dev_tools_method(
+                    0,
+                    Some(&CefString::from("Storage.clearDataForOrigin")),
+                    Some(&mut params),
+                ) == 0
+                {
+                    return Err("The site data request could not start.".into());
+                }
+                json!({})
+            }
+            "site.permissions.reset" => {
+                let (browser, origin) = self.active_site()?;
+                let context = browser
+                    .host()
+                    .and_then(|host| host.request_context())
+                    .ok_or("Profile is unavailable")?;
+                let origin = CefString::from(origin.as_str());
+                for setting in [
+                    ContentSettingTypes::GEOLOCATION,
+                    ContentSettingTypes::NOTIFICATIONS,
+                    ContentSettingTypes::MEDIASTREAM_CAMERA,
+                    ContentSettingTypes::MEDIASTREAM_MIC,
+                    ContentSettingTypes::CLIPBOARD_READ_WRITE,
+                    ContentSettingTypes::AUTOMATIC_DOWNLOADS,
+                ] {
+                    context.set_content_setting(
+                        Some(&origin),
+                        Some(&origin),
+                        setting,
+                        ContentSettingValues::DEFAULT,
+                    );
+                }
+                json!({})
             }
             "privacy.clear" => {
                 let context =
@@ -774,12 +854,15 @@ impl TabHost {
                 json!({})
             }
             "session.export" => json!(self.session()),
-            "window.minimize" | "window.toggle_maximize" | "window.close" => {
+            "window.minimize" | "window.toggle_maximize" | "window.fullscreen" | "window.close" => {
                 if let Some(window) = &self.window {
                     match name {
                         "window.minimize" => window.minimize(),
                         "window.toggle_maximize" if window.is_maximized() == 1 => window.restore(),
                         "window.toggle_maximize" => window.maximize(),
+                        "window.fullscreen" => {
+                            window.set_fullscreen(i32::from(window.is_fullscreen() == 0))
+                        }
                         _ => {
                             let mut task = CloseWindow::new(window.clone());
                             post_task(ThreadId::UI, Some(&mut task));
@@ -791,6 +874,29 @@ impl TabHost {
             _ => return Err("Unknown browser command".into()),
         };
         Ok(result.to_string())
+    }
+
+    fn update_preferences(&mut self, prefs: Preferences) -> Result<(), String> {
+        let mut shared = self
+            .blocking_prefs
+            .write()
+            .map_err(|_| "Could not update filter preferences")?;
+        session::write(&self.profile_dir, PREFERENCES, &prefs).map_err(|err| err.to_string())?;
+        *shared = prefs.clone();
+        self.prefs = prefs;
+        drop(shared);
+        self.emit("tabs", self.snapshot());
+        Ok(())
+    }
+
+    fn active_site(&self) -> Result<(Browser, String), String> {
+        let browser = self.active_browser().ok_or("Open a website first")?;
+        let url = browser
+            .main_frame()
+            .map(|frame| CefString::from(&frame.url()).to_string())
+            .ok_or("Page has no address")?;
+        let origin = web_origin(&url).ok_or("This page has no site data")?;
+        Ok((browser, origin))
     }
 
     fn page_action(&self, action: &str, args: &Value) -> Result<(), String> {
@@ -839,12 +945,16 @@ impl TabHost {
             let zoom = browser_host.as_ref().map(|host| 1.2_f64.powf(host.zoom_level()));
             let secure = browser_host.and_then(|host| host.visible_navigation_entry())
                 .and_then(|entry| entry.sslstatus()).is_some_and(|ssl| ssl.is_secure_connection() == 1);
+            let blocking = web_origin(&tab.snapshot.url).map(|origin| {
+                self.prefs.blocking && !self.prefs.exceptions.contains(&origin)
+            });
             let pending = self.pending_permissions.iter().filter(|(_, prompt)| prompt.tab == id)
                 .min_by_key(|(id, _)| *id).map(|(id, prompt)| json!({"id": id, "origin": prompt.origin, "description": prompt.description}));
             Some(json!({
                 "id": id.0, "url": tab.snapshot.url, "title": tab.snapshot.title, "pinned": tab.pinned,
                 "orbit": details.stream.orbit, "lane": details.stream.lane, "private": details.private,
                 "loading": details.loading, "error": details.error, "zoom": zoom, "secure": secure,
+                "blocking": blocking, "blockingGlobal": self.prefs.blocking,
                 "canBack": browser.as_ref().is_some_and(|b| b.can_go_back() == 1),
                 "canForward": browser.as_ref().is_some_and(|b| b.can_go_forward() == 1),
                 "permission": pending,
@@ -884,6 +994,9 @@ impl TabHost {
     }
 
     fn maintenance(&mut self) {
+        if !self.prefs.memory_saver {
+            return;
+        }
         for (&id, website) in &self.views {
             if let Some(browser_host) = website.view.browser().and_then(|browser| browser.host()) {
                 let _ = self
@@ -941,7 +1054,7 @@ impl TabHost {
             id,
             self.me.clone(),
             self.filter.clone(),
-            self.blocking_enabled.clone(),
+            self.blocking_prefs.clone(),
             self.journal.clone(),
             self.profile_dir.clone(),
             private,
@@ -1050,6 +1163,7 @@ impl TabHost {
             (REOPEN, b'T'.into(), 1, 1, 0),
             (PRIVATE_TAB, b'N'.into(), 1, 1, 0),
             (PRINT, b'P'.into(), 0, 1, 0),
+            (FULLSCREEN, 0x7a, 0, 0, 0),
         ] {
             window.set_accelerator(command, key, shift, ctrl, alt, 1);
         }
@@ -1095,6 +1209,11 @@ impl TabHost {
             FIND => self.deck_action("find"),
             RELOAD => self.deck_action("reload"),
             PRINT => self.deck_action("print"),
+            FULLSCREEN => {
+                if let Some(window) = &self.window {
+                    window.set_fullscreen(i32::from(window.is_fullscreen() == 0));
+                }
+            }
             BACK => self.deck_action("back"),
             FORWARD => self.deck_action("forward"),
             ZOOM_IN => self.deck_action("zoomIn"),
@@ -1242,6 +1361,11 @@ wrap_window_delegate! {
         fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect {
             Rect { x: 0, y: 0, width: 1280, height: 800 }
         }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
             let host = self.host.borrow();

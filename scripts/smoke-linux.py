@@ -135,23 +135,44 @@ class Browser:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait()
 
-    def renderer_sandboxed(self):
+    def renderer_statuses(self):
+        def status(pid):
+            return dict(
+                (key, value.strip())
+                for line in (Path("/proc") / str(pid) / "status").read_text().splitlines()
+                if ":" in line
+                for key, value in [line.split(":", 1)]
+            )
+
+        def is_descendant(pid):
+            while pid > 1:
+                if pid == self.process.pid:
+                    return True
+                pid = int(status(pid)["PPid"])
+            return False
+
         for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
             try:
                 args = cmdline.read_bytes().split(b"\0")
-                if b"--type=renderer" not in args or os.getpgid(int(cmdline.parent.name)) != self.process.pid:
+                if b"--type=renderer" not in args:
                     continue
-                status = dict(
-                    line.split(":", 1) for line in (cmdline.parent / "status").read_text().splitlines()
-                    if ":" in line
-                )
-                if (status.get("Seccomp", "").strip() == "2"
-                        and status.get("NoNewPrivs", "").strip() == "1"
-                        and len(status.get("NSpid", "").split()) > 1):
-                    return True
-            except (OSError, ValueError):
+                pid = int(cmdline.parent.name)
+                if is_descendant(pid):
+                    yield pid, status(pid)
+            except (OSError, ValueError, KeyError):
                 continue
+
+    def renderer_sandboxed(self):
+        for _, status in self.renderer_statuses():
+            if (status.get("Seccomp") == "2" and status.get("NoNewPrivs") == "1"
+                    and len(status.get("NSpid", "").split()) > 1):
+                return True
         return False
+
+    def sandbox_report(self):
+        return [{key: value for key, value in status.items()
+                 if key in ("Name", "Pid", "PPid", "Seccomp", "Seccomp_filters", "NoNewPrivs", "NSpid")}
+                for _, status in self.renderer_statuses()]
 
 
 def main():
@@ -169,13 +190,15 @@ def main():
             eventually("visible native Deck", lambda: deck.evaluate(
                 "NativeBridge.available && document.querySelector('#homeSearch') !== null"
             ))
-            eventually("sandboxed renderer", browser.renderer_sandboxed)
             assert deck.evaluate(
                 f"(() => {{ const input = document.querySelector('#commandInput'); input.value = '{base}/'; "
                 "input.form.requestSubmit(); return true; })()"
             )
             first = browser.open_target(base + "/")
             assert first.evaluate("typeof window.__nikbrowseSend === 'undefined'"), "Website has Deck privileges"
+            sandbox_report = browser.sandbox_report()
+            sandbox_verified = browser.renderer_sandboxed()
+            print(f"Renderer status after opening test site: {sandbox_report}", flush=True)
             eventually("persistent browser controls and visible website view", lambda: (
                 deck.evaluate("!document.querySelector('#titlebar').hidden")
                 and deck.api("stats").get("websiteVisible")
@@ -220,7 +243,10 @@ def main():
             eventually("restored regular tab", lambda: deck.api("tab.list")["tabs"][0]["url"] == base + "/")
             assert all(not tab["private"] for tab in deck.api("tab.list")["tabs"]), "A private tab was restored"
             deck.close()
-            print("Verified: installed Deck, sandbox, native navigation, bookmarks, downloads, private tabs, and session restore")
+            print("Verified: installed Deck, native navigation, bookmarks, downloads, private tabs, and session restore")
+            if not sandbox_verified:
+                eventually("sandboxed renderer", browser.renderer_sandboxed, seconds=10)
+            print("Verified: sandboxed renderer and separation from website scripts")
         finally:
             browser.stop()
             site.shutdown()

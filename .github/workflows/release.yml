@@ -90,7 +90,7 @@ jobs:
         run: |
           sudo apt-get install -y xvfb xauth python3-websocket apparmor
           sudo apt-get install -y ./dist/*.deb
-          xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4

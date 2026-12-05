@@ -76,15 +76,15 @@ jobs:
         env:
           NIKBROWSE_PACKAGE_TAR: "0"
         run: |
-          cargo build --locked --release -p browser
+          cargo build --locked -p browser
           VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
-          scripts/package-linux.sh "$VERSION"
+          scripts/package-linux.sh "$VERSION" target/debug/browser
 
       - name: Install package and smoke-test the sandboxed browser
         run: |
           sudo apt-get install -y xvfb xauth python3-websocket apparmor
           sudo apt-get install -y ./dist/*.deb
-          xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
 
       - name: Upload Ubuntu package
         if: always()

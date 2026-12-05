@@ -38,6 +38,7 @@ const REOPEN: i32 = 1014;
 const PRIVATE_TAB: i32 = 1015;
 const PRINT: i32 = 1016;
 const FULLSCREEN: i32 = 1017;
+const OPEN_FILE: i32 = 1018;
 const TAB_INDEX: i32 = 1100;
 
 pub fn is_web_url(url: &str) -> bool {
@@ -53,8 +54,26 @@ pub fn web_origin(url: &str) -> Option<String> {
         .map(|url| url.origin().ascii_serialization())
 }
 
+fn is_local_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| url.to_file_path().is_ok())
+}
+
+fn is_external_url(url: &str) -> bool {
+    is_web_url(url) || is_local_url(url) || url == "chrome://sandbox"
+}
+
+fn external_url(arg: &str) -> Option<String> {
+    if is_external_url(arg) {
+        Some(arg.to_owned())
+    } else {
+        url::Url::from_file_path(Path::new(arg))
+            .ok()
+            .map(Into::into)
+    }
+}
+
 fn is_tab_url(url: &str) -> bool {
-    deck::is_route(url) || is_web_url(url) || url == "chrome://sandbox"
+    deck::is_route(url) || is_external_url(url)
 }
 
 struct Website {
@@ -169,12 +188,27 @@ impl TabHost {
     }
 
     fn open_urls(&mut self, urls: &[String]) {
-        for url in urls
-            .iter()
-            .filter(|url| is_web_url(url) || url.as_str() == "chrome://sandbox")
-        {
-            self.open_tab(url, Stream::default(), false, true);
+        for url in urls.iter().filter_map(|value| external_url(value)) {
+            self.open_tab(&url, Stream::default(), false, true);
         }
+    }
+
+    fn open_file_dialog(&self) -> Result<(), String> {
+        let browser = self
+            .deck
+            .as_ref()
+            .and_then(ImplBrowserView::browser)
+            .and_then(|browser| browser.host())
+            .ok_or("The file picker is unavailable.")?;
+        let mut callback = OpenFile::new(self.me.clone());
+        browser.run_file_dialog(
+            FileDialogMode::OPEN,
+            Some(&CefString::from("Open file")),
+            None,
+            None,
+            Some(&mut callback),
+        );
+        Ok(())
     }
 
     pub fn attach_window(&mut self, window: &mut Window) {
@@ -346,7 +380,7 @@ impl TabHost {
 
     fn navigate(&mut self, url: &str) -> Result<(), String> {
         if !is_tab_url(url) {
-            return Err("Enter a valid HTTP or HTTPS address.".into());
+            return Err("Enter a valid web address or choose a local file.".into());
         }
         let id = self.mgr.active().ok_or("No active tab")?;
         let old_route = self
@@ -606,6 +640,10 @@ impl TabHost {
             }
             "tab.close" => {
                 self.close(tab()?)?;
+                json!({})
+            }
+            "file.open" => {
+                self.open_file_dialog()?;
                 json!({})
             }
             "tab.reopen" => {
@@ -951,7 +989,10 @@ impl TabHost {
             let browser_host = browser.as_ref().and_then(ImplBrowser::host);
             let zoom = browser_host.as_ref().map(|host| 1.2_f64.powf(host.zoom_level()));
             let secure = browser_host.and_then(|host| host.visible_navigation_entry())
-                .and_then(|entry| entry.sslstatus()).is_some_and(|ssl| ssl.is_secure_connection() == 1);
+                .filter(|entry| !details.loading && details.error.is_none()
+                    && CefString::from(&entry.url()).to_string() == tab.snapshot.url)
+                .and_then(|entry| entry.sslstatus()).is_some_and(|ssl| ssl.is_secure_connection() == 1
+                    && ssl.content_status() == SslContentStatus::NORMAL_CONTENT);
             let blocking = web_origin(&tab.snapshot.url).map(|origin| {
                 self.prefs.blocking && !self.prefs.exceptions.contains(&origin)
             });
@@ -1166,6 +1207,7 @@ impl TabHost {
             (PRIVATE_TAB, b'N'.into(), 1, 1, 0),
             (PRINT, b'P'.into(), 0, 1, 0),
             (FULLSCREEN, 0x7a, 0, 0, 0),
+            (OPEN_FILE, b'O'.into(), 0, 1, 0),
         ] {
             window.set_accelerator(command, key, shift, ctrl, alt, 1);
         }
@@ -1211,6 +1253,9 @@ impl TabHost {
             FIND => self.deck_action("find"),
             RELOAD => self.deck_action("reload"),
             PRINT => self.deck_action("print"),
+            OPEN_FILE => {
+                let _ = self.open_file_dialog();
+            }
             FULLSCREEN => {
                 if let Some(window) = &self.window {
                     window.set_fullscreen(i32::from(window.is_fullscreen() == 0));
@@ -1266,6 +1311,21 @@ pub fn open_external_urls(urls: &[String]) {
             }
         }
     });
+}
+
+wrap_run_file_dialog_callback! {
+    struct OpenFile { host: Weak<RefCell<TabHost>> }
+    impl RunFileDialogCallback {
+        fn on_file_dialog_dismissed(&self, files: Option<&mut CefStringList>) {
+            let Some(files) = files else { return };
+            let paths: Vec<String> = files.clone().into_iter().collect();
+            if let Some(host) = self.host.upgrade() {
+                if let Ok(mut host) = host.try_borrow_mut() {
+                    host.open_urls(&paths);
+                }
+            }
+        }
+    }
 }
 
 wrap_task! {
@@ -1383,5 +1443,21 @@ wrap_window_delegate! {
         fn on_accelerator(&self, _window: Option<&mut Window>, command_id: i32) -> i32 {
             i32::from(self.host.borrow_mut().accelerator(command_id))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handles_local_files_without_accepting_privileged_or_script_urls() {
+        let path = "/tmp/a linked browser page.html";
+        let file = external_url(path).unwrap();
+        assert_eq!(file, "file:///tmp/a%20linked%20browser%20page.html");
+        assert!(is_tab_url(&file));
+        assert!(external_url("javascript:alert(1)").is_none());
+        assert!(external_url(deck::URL).is_none());
+        assert!(external_url("file://remote.example/new.html").is_none());
     }
 }

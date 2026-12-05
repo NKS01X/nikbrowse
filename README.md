@@ -14,7 +14,7 @@ sudo apt install ./rustbrowser_*_amd64.deb
 rustbrowser
 ```
 
-To open a link from another application, choose NikBrowse as the default browser in Ubuntu's settings. The launcher accepts HTTP and HTTPS URLs. The package loads the AppArmor profile required by Ubuntu's Chromium user-namespace sandbox.
+To open a link from another application, choose NikBrowse as the default browser in Ubuntu's settings. The launcher accepts HTTP and HTTPS URLs as well as local file URLs. Use **Open file** in the browser menu to open a document from disk. The package loads the AppArmor profile required by Ubuntu's Chromium user-namespace sandbox.
 
 The versioned update script downloads and checks the GitHub release package before asking APT to install it. For this private repository, sign in with GitHub CLI before using `scripts/update.sh`.
 

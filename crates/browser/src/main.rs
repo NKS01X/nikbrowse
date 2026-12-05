@@ -68,9 +68,7 @@ wrap_browser_process_handler! {
 
             let host = tabhost::TabHost::new(filter, self.profile_dir.clone());
             tabhost::install(&host);
-            let urls: Vec<String> = std::env::args().skip(1)
-                .filter(|arg| tabhost::is_web_url(arg) || arg == "chrome://sandbox")
-                .collect();
+            let urls: Vec<String> = std::env::args().skip(1).collect();
             host.borrow_mut().restore(&urls);
             tabhost::spawn_maintenance_timer();
 

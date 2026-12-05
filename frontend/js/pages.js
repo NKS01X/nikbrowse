@@ -31,7 +31,13 @@ NB.pages = (() => {
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const hashHue = (str) => { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h % 360; };
-  const domainOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return String(url); } };
+  const domainOf = (url) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "file:") return decodeURIComponent(parsed.pathname.split("/").pop()) || "Local file";
+      return parsed.hostname.replace(/^www\./, "");
+    } catch { return String(url); }
+  };
   const favicon = (url, label) => {
     const d = domainOf(url);
     const letter = esc((label || d || "N").trim().charAt(0).toUpperCase());

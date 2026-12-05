@@ -379,7 +379,8 @@ window.NB = window.NB || {};
     $("#reloadBtn").setAttribute("aria-label", tab.loading ? "Stop loading" : "Reload");
     $("#reloadBtn").classList.toggle("loading", !!tab.loading);
     $("#bookmarkBtn").disabled = native && (builtin || !!tab.private || !/^https?:/i.test(url));
-    $("#netChip").textContent = tab.private ? "Private tab" : builtin ? "Internal page" : tab.secure ? "Secure" : native ? "Unverified" : "Preview";
+    $("#netChip").textContent = tab.private ? "Private tab" : builtin ? "Internal page"
+      : url.startsWith("file:") ? "Local file" : tab.secure ? "Secure" : native ? "Unverified" : "Preview";
     if (native && !builtin) {
       zoom = tab.zoom || 1;
       $("#zoomChip").textContent = Math.round(zoom * 100) + "%";
@@ -419,7 +420,7 @@ window.NB = window.NB || {};
     if (!query || isBuiltin(query) || query === "chrome://sandbox") return query;
     try {
       const explicit = new URL(query);
-      if (["https:", "http:"].includes(explicit.protocol)) return explicit.href;
+      if (["https:", "http:"].includes(explicit.protocol) || (native && explicit.protocol === "file:")) return explicit.href;
     } catch { /* A bare host or search phrase can be resolved below. */ }
     const host = /^(localhost|(?:[a-z0-9-]+\.)+[a-z0-9-]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?$/i;
     if (host.test(query)) {
@@ -928,6 +929,7 @@ window.NB = window.NB || {};
     });
     const actions = {
       new: newTab,
+      openFile: () => nativeAction("file.open"),
       private: () => nativeAction("tab.new", { private: true }).then(refocusAddress),
       reopen: () => nativeAction("tab.reopen"),
       find: openFind,
@@ -973,6 +975,7 @@ window.NB = window.NB || {};
     if (mod && key.toLowerCase() === "w") { e.preventDefault(); closeTab(store.state.activeTabId); return; }
     if (mod && key.toLowerCase() === "d") { e.preventDefault(); toggleBookmarkCurrent(); return; }
     if (mod && key.toLowerCase() === "f") { e.preventDefault(); openFind(); return; }
+    if (native && mod && key.toLowerCase() === "o") { e.preventDefault(); nativeAction("file.open"); return; }
     if (native && mod && key.toLowerCase() === "p") { e.preventDefault(); nativeAction("tab.print"); return; }
     if (mod && key.toLowerCase() === "r") { e.preventDefault(); reload(); return; }
     if (mod && key === "/") { e.preventDefault(); toggleShortcutSheet(); return; }

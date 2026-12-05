@@ -58,24 +58,28 @@ class Target:
         )
         self.counter = 0
 
-    def evaluate(self, expression):
+    def request(self, method, params=None):
         self.counter += 1
         self.ws.send(json.dumps({
             "id": self.counter,
-            "method": "Runtime.evaluate",
-            "params": {
-                "expression": expression, "returnByValue": True, "awaitPromise": True, "userGesture": True,
-            },
+            "method": method,
+            "params": params or {},
         }))
         while True:
             result = json.loads(self.ws.recv())
             if result.get("id") == self.counter:
                 break
-        if "exceptionDetails" in result.get("result", {}):
-            raise RuntimeError(result["result"]["exceptionDetails"])
         if "error" in result:
             raise RuntimeError(result["error"])
-        return result.get("result", {}).get("result", {}).get("value")
+        return result.get("result", {})
+
+    def evaluate(self, expression):
+        result = self.request("Runtime.evaluate", {
+            "expression": expression, "returnByValue": True, "awaitPromise": True, "userGesture": True,
+        })
+        if "exceptionDetails" in result:
+            raise RuntimeError(result["exceptionDetails"])
+        return result.get("result", {}).get("value")
 
     def click(self, selector):
         return self.evaluate(
@@ -136,43 +140,36 @@ class Browser:
             self.process.wait()
 
     def renderer_statuses(self):
-        def status(pid):
-            return dict(
-                (key, value.strip())
-                for line in (Path("/proc") / str(pid) / "status").read_text().splitlines()
-                if ":" in line
-                for key, value in [line.split(":", 1)]
-            )
-
-        def is_descendant(pid):
-            while pid > 1:
-                if pid == self.process.pid:
-                    return True
-                pid = int(status(pid)["PPid"])
-            return False
-
-        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=2) as response:
+            browser_target = Target(json.load(response))
+        try:
+            processes = browser_target.request("SystemInfo.getProcessInfo").get("processInfo", [])
+        finally:
+            browser_target.close()
+        renderer_ids = [process["id"] for process in processes if process["type"].lower() == "renderer"]
+        fields = {"NSpid", "NStgid", "NoNewPrivs", "Seccomp", "Seccomp_filters"}
+        rows = []
+        for pid in renderer_ids:
             try:
-                args = cmdline.read_bytes().split(b"\0")
-                if b"--type=renderer" not in args:
-                    continue
-                pid = int(cmdline.parent.name)
-                if is_descendant(pid):
-                    yield pid, status(pid)
-            except (OSError, ValueError, KeyError):
-                continue
+                status = (Path("/proc") / str(pid) / "status").read_text()
+                row = {
+                    key: value.strip()
+                    for line in status.splitlines()
+                    if ":" in line
+                    for key, value in [line.split(":", 1)]
+                    if key in fields
+                }
+            except OSError as error:
+                row = {"error": str(error)}
+            rows.append({"pid": pid, **row})
+        return rows
 
     def renderer_sandboxed(self):
-        for _, status in self.renderer_statuses():
-            if (status.get("Seccomp") == "2" and status.get("NoNewPrivs") == "1"
-                    and len(status.get("NSpid", "").split()) > 1):
-                return True
-        return False
-
-    def sandbox_report(self):
-        return [{key: value for key, value in status.items()
-                 if key in ("Name", "Pid", "PPid", "Seccomp", "Seccomp_filters", "NoNewPrivs", "NSpid")}
-                for _, status in self.renderer_statuses()]
+        return any(
+            status.get("Seccomp") == "2" and status.get("NoNewPrivs") == "1"
+            and len(status.get("NSpid", "").split()) > 1
+            for status in self.renderer_statuses()
+        )
 
 
 def main():
@@ -196,14 +193,14 @@ def main():
             )
             first = browser.open_target(base + "/")
             assert first.evaluate("typeof window.__nikbrowseSend === 'undefined'"), "Website has Deck privileges"
-            sandbox_report = browser.sandbox_report()
+            sandbox_report = browser.renderer_statuses()
             sandbox_verified = browser.renderer_sandboxed()
             print(f"Renderer status after opening test site: {sandbox_report}", flush=True)
             eventually("persistent browser controls and visible website view", lambda: (
                 deck.evaluate("!document.querySelector('#titlebar').hidden")
                 and deck.api("stats").get("websiteVisible")
             ))
-            assert first.click("#next")
+            eventually("first page link", lambda: first.click("#next"))
             second = browser.open_target(base + "/second")
             second.close()
             eventually("native navigation controls", lambda: deck.evaluate(
@@ -216,7 +213,7 @@ def main():
             eventually("back navigation", lambda: deck.evaluate(
                 f"document.querySelector('#commandInput').value === '{base}/'"
             ))
-            assert first.click("#file")
+            eventually("download link", lambda: first.click("#file"))
             eventually("download saved", lambda: (Path(directory) / "downloads" / "nikbrowse-smoke.txt").is_file())
             eventually("download recorded", lambda: any(
                 row.get("state") == "complete"
@@ -242,10 +239,22 @@ def main():
             deck = browser.start()
             eventually("restored regular tab", lambda: deck.api("tab.list")["tabs"][0]["url"] == base + "/")
             assert all(not tab["private"] for tab in deck.api("tab.list")["tabs"]), "A private tab was restored"
+            local = Path(directory) / "local file.html"
+            local.write_text("<title>Local file test</title><h1>Local file test</h1>")
+            deck.api("tab.new", {"url": local.as_uri()})
+            local_page = browser.open_target(local.as_uri())
+            eventually("local document", lambda: local_page.evaluate(
+                "document.querySelector('h1')?.textContent === 'Local file test' "
+                "&& typeof window.__nikbrowseSend === 'undefined'"
+            ))
+            local_page.close()
             deck.close()
             print("Verified: installed Deck, native navigation, bookmarks, downloads, private tabs, and session restore")
             if not sandbox_verified:
-                eventually("sandboxed renderer", browser.renderer_sandboxed, seconds=10)
+                try:
+                    eventually("sandboxed renderer", browser.renderer_sandboxed, seconds=10)
+                except RuntimeError as error:
+                    raise RuntimeError(f"{error}. Renderer status: {browser.renderer_statuses()}") from error
             print("Verified: sandboxed renderer and separation from website scripts")
         finally:
             browser.stop()

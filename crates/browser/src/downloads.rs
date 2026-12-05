@@ -6,6 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
+use cef::{
+    CefString, DownloadItem, DownloadItemCallback, ImplDownloadItem, ImplDownloadItemCallback,
+};
+use serde_json::{json, Value};
+use tabs::TabId;
+
 /// Resolve the download directory, creating it if needed. Never fails:
 /// falls back to `<profile_dir>/downloads`.
 pub fn download_dir(profile_dir: &Path) -> PathBuf {
@@ -13,7 +19,10 @@ pub fn download_dir(profile_dir: &Path) -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")));
-    for dir in candidate.into_iter().chain(std::iter::once(profile_dir.join("downloads"))) {
+    for dir in candidate
+        .into_iter()
+        .chain(std::iter::once(profile_dir.join("downloads")))
+    {
         if std::fs::create_dir_all(&dir).is_ok() {
             return dir;
         }
@@ -29,30 +38,119 @@ pub fn sanitize_filename(suggested: &str) -> String {
         .next()
         .unwrap_or(suggested)
         .trim();
-    match base {
+    let cleaned: String = base.chars().filter(|ch| !ch.is_control()).collect();
+    match cleaned.as_str() {
         "" | "." | ".." => "download.bin".to_string(),
-        b => b.to_string(),
+        _ => cleaned,
     }
 }
 
 /// `dir/name`, or `dir/name (1).ext`, `dir/name (2).ext`, ... on collision.
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    unique_path_where(dir, name, |path| !path.exists())
+}
+
+pub fn unique_path_where(dir: &Path, name: &str, available: impl Fn(&Path) -> bool) -> PathBuf {
     let first = dir.join(name);
-    if !first.exists() {
+    if available(&first) {
         return first;
     }
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), format!(".{ext}")),
         _ => (name.to_string(), String::new()),
     };
-    for n in 1..10_000u32 {
+    for n in 1.. {
         let candidate = dir.join(format!("{stem} ({n}){ext}"));
-        if !candidate.exists() {
+        if available(&candidate) {
             return candidate;
         }
     }
-    // Practically unreachable; last resort keeps the download functional.
-    dir.join(format!("{stem}-{}{}", std::process::id(), ext))
+    unreachable!("file name search exhausted")
+}
+
+#[derive(Clone, Copy)]
+pub enum DownloadControl {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl DownloadControl {
+    pub fn parse(action: &str) -> Result<Self, String> {
+        match action {
+            "pause" => Ok(Self::Pause),
+            "resume" => Ok(Self::Resume),
+            "cancel" => Ok(Self::Cancel),
+            _ => Err("Unknown download action".into()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct LiveDownload {
+    pub tab: Option<TabId>,
+    pub private: bool,
+    pub url: String,
+    pub file: String,
+    pub total: i64,
+    pub received: i64,
+    pub state: &'static str,
+    pub callback: Option<DownloadItemCallback>,
+    pub id: u32,
+}
+
+impl LiveDownload {
+    pub fn from_item(
+        item: &DownloadItem,
+        tab: Option<TabId>,
+        private: bool,
+        callback: Option<DownloadItemCallback>,
+    ) -> Self {
+        let state = if item.is_complete() == 1 {
+            "complete"
+        } else if item.is_canceled() == 1 {
+            "cancelled"
+        } else if item.is_interrupted() == 1 {
+            "interrupted"
+        } else if item.is_paused() == 1 {
+            "paused"
+        } else {
+            "active"
+        };
+        Self {
+            tab,
+            private,
+            callback,
+            state,
+            id: item.id(),
+            url: CefString::from(&item.url()).to_string(),
+            file: CefString::from(&item.full_path()).to_string(),
+            received: item.received_bytes(),
+            total: item.total_bytes(),
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        matches!(self.state, "active" | "paused")
+    }
+
+    pub fn control(&self, action: DownloadControl) {
+        if let Some(callback) = &self.callback {
+            match action {
+                DownloadControl::Pause => callback.pause(),
+                DownloadControl::Resume => callback.resume(),
+                DownloadControl::Cancel => callback.cancel(),
+            }
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        json!({
+            "id": self.id, "url": self.url, "file": self.file,
+            "total_bytes": self.total, "received_bytes": self.received, "state": self.state,
+            "controllable": self.callback.is_some() && self.active(),
+        })
+    }
 }
 
 #[cfg(test)]

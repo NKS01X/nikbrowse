@@ -47,19 +47,42 @@ NB.store = (() => {
     };
   }
 
-  let state = loadRaw();
-  if (!state) state = freshState();
+  const saved = loadRaw();
+  let state = saved || freshState();
 
   /* migration guard for older payloads */
   state.settings = Object.assign(structuredClone(seed.defaults.settings), state.settings || {});
   state.queue = state.queue || structuredClone(seed.readingQueue);
   state.notes = state.notes || {};
 
+  let native = false;
+  function useNative() {
+    native = true;
+    state.tabs = [];
+    state.activeTabId = null;
+    state.bookmarks = [];
+    state.history = [];
+    state.downloads = [];
+    if (!saved) state.queue = [];
+  }
+
+  function adoptTabs(tabs, active) {
+    state.tabs = tabs;
+    state.activeTabId = active;
+    const tab = tabs.find(tab => tab.id === active);
+    if (tab) state.orbit = tab.orbit;
+  }
+
   let saveTimer = 0;
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { localStorage.setItem(KEY, JSON.stringify(state)); }
+      try {
+        const saved = native ? {
+          orbit: state.orbit, queue: state.queue, notes: state.notes, settings: state.settings,
+        } : state;
+        localStorage.setItem(KEY, JSON.stringify(saved));
+      }
       catch (e) { console.warn("[nb] save failed", e); }
     }, 120);
   }
@@ -146,7 +169,7 @@ NB.store = (() => {
 
   return {
     get state() { return state; },
-    save, orbitTabs, activeTab, setActiveTab, addTab, closeTab, updateTab,
+    save, useNative, adoptTabs, orbitTabs, activeTab, setActiveTab, addTab, closeTab, updateTab,
     pushHistory, isBookmarked, toggleBookmark, bumpBlocked, resetAll,
   };
 })();

@@ -1,13 +1,4 @@
-//! Append-only JSONL records in the profile dir: history, bookmarks,
-//! downloads. One small file each, one JSON object per line.
-//!
-//! The profile dir is already 0700 (see `profile.rs`), so records inherit
-//! that protection. Writes are open-append-close per record: browsing rates
-//! are low and this keeps the code crash-safe (at worst one torn tail line).
-//!
-//! The Deck frontend reads its own preview state from `localStorage`; syncing
-//! these native records into the Deck UI is the IPC milestone. These files
-//! are the native record of truth.
+//! Profile records stored as JSON Lines, with atomic replacement for deletions.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -66,19 +57,42 @@ impl Journal {
         self.append(DOWNLOADS_FILE, &line);
     }
 
-    /// Read the last `n` non-empty lines of a journal file, oldest first.
-    /// Returns an empty vec when the file does not exist yet.
-    pub fn tail(&self, file: &str, n: usize) -> Vec<String> {
-        let Ok(body) = std::fs::read_to_string(self.dir.join(file)) else {
+    pub fn entries(&self, file: &str) -> Vec<serde_json::Value> {
+        let path = self.dir.join(file);
+        let Ok(file) = std::fs::File::open(path) else {
             return Vec::new();
         };
-        let lines: Vec<String> = body
+        use std::io::BufRead;
+        std::io::BufReader::new(file)
             .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| l.to_string())
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(&line).ok())
+            .filter(serde_json::Value::is_object)
+            .collect()
+    }
+
+    pub fn remove_url(&self, file: &str, url: &str) -> std::io::Result<()> {
+        let records: Vec<_> = self
+            .entries(file)
+            .into_iter()
+            .filter(|entry| entry["url"] != url)
             .collect();
-        let skip = lines.len().saturating_sub(n);
-        lines[skip..].to_vec()
+        let dest = self.dir.join(file);
+        let temp = dest.with_extension("jsonl.tmp");
+        let mut output = std::fs::File::create(&temp)?;
+        for record in records {
+            serde_json::to_writer(&mut output, &record)?;
+            writeln!(output)?;
+        }
+        output.sync_all()?;
+        std::fs::rename(temp, dest)
+    }
+
+    pub fn clear(&self, file: &str) -> std::io::Result<()> {
+        match std::fs::remove_file(self.dir.join(file)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     fn append(&self, file: &str, line: &str) {
@@ -158,25 +172,24 @@ mod tests {
     }
 
     #[test]
-    fn tail_returns_last_n_lines_oldest_first() {
-        let dir = std::env::temp_dir().join(format!("rb-journal-tail-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn removes_matching_urls_and_ignores_a_torn_line() {
+        let dir = std::env::temp_dir().join(format!("rb-journal-delete-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let j = Journal::new(&dir);
-
-        // Missing file → empty.
-        assert!(j.tail(HISTORY_FILE, 10).is_empty());
-
-        for i in 0..5 {
-            j.record_history(&format!("https://example.com/{i}"), &format!("T{i}"));
-        }
-        let all = j.tail(HISTORY_FILE, 10);
-        assert_eq!(all.len(), 5);
-        let last_two = j.tail(HISTORY_FILE, 2);
-        assert_eq!(last_two.len(), 2);
-        assert!(last_two[0].contains("example.com/3"));
-        assert!(last_two[1].contains("example.com/4"));
-
+        let journal = Journal::new(&dir);
+        journal.record_history("https://example.com/a", "A");
+        journal.record_history("https://example.com/b", "B");
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(dir.join(HISTORY_FILE))
+            .unwrap();
+        writeln!(file, "{{torn").unwrap();
+        assert_eq!(journal.entries(HISTORY_FILE).len(), 2);
+        journal
+            .remove_url(HISTORY_FILE, "https://example.com/a")
+            .unwrap();
+        assert_eq!(journal.entries(HISTORY_FILE)[0]["title"], "B");
+        journal.clear(HISTORY_FILE).unwrap();
+        assert!(journal.entries(HISTORY_FILE).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

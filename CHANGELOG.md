@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Redesigned the Deck around persistent browser controls and workspace tabs, with native Chromium website views in the page area.
+- Connected real bookmarks, browsing history, downloads, and session recovery to the Deck.
+- Added private tabs, site permission prompts, a protected embedded Deck origin, and an Ubuntu package smoke test.
+
 ### Added
 - **M3 wiring — native tabs**: `TabManager` now owns real `BrowserView`s in the CEF window (one per tab; show/hide on switch, destroy on discard, recreate from snapshot on return). Shell-owned accelerators: `Ctrl+T`/`Ctrl+W`/`Ctrl(+Shift)+Tab`/`Ctrl+1…9` (high priority) and `Ctrl+D` bookmark. Idle-timeout (10 min) and memory-pressure (PSI/`MemAvailable`) discards run on a 60 s maintenance tick posted to the UI thread.
 - **M2 wiring — real request blocking**: every resource load passes through a `ResourceRequestHandler` backed by the shared `netfilter` engine, with proper CEF→adblock request-type mapping (`document`, `script`, `image`, … instead of everything being `"other"`). Blocked-request counter printed at exit.

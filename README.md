@@ -1,135 +1,49 @@
-<p align="center">
-  <img src="assets/banner.webp" alt="NikBrowse — Browse Fast. Browse Smart." width="100%">
-</p>
-
-<p align="center">
-  <img src="assets/icon.png" alt="NikBrowse icon" width="96">
-</p>
-
 # NikBrowse
 
-**Browse Fast. Browse Smart.**
+NikBrowse is a desktop browser for Ubuntu 24.04 built in Rust on Chromium Embedded Framework. The Deck is its browser chrome. It keeps the address bar, workspaces, tabs, and page actions visible while websites run in native Chromium views.
 
-A personal-use native desktop browser for Ubuntu 24.04, written entirely in Rust on top of prebuilt CEF (via `cef` 156.6.0 from cef-rs). Chromium is not forked or compiled.
+The Ubuntu build includes tab recovery, history, bookmarks, downloads, private tabs, ad blocking, and site permission prompts. See the [release plan](PRODUCTION_READINESS.md) for compatibility checks and the work toward mainstream browser parity.
 
-Status: **early alpha.** The window opens the HTML "Deck" frontend from [`frontend/`](frontend/) as its default surface (or the URL you pass; a built-in start page is the fallback). Tabs are real native `BrowserView`s driven by the `tabs` state machine; requests are filtered by `netfilter` (EasyList, refreshed daily by `listupdater`); history/bookmarks/downloads persist as JSONL in the profile dir. The Deck UI is not yet wired to this native state (that is the IPC milestone); see `CHANGELOG.md`.
+## Install on Ubuntu 24.04
 
-## UI toolkit choice
+Download the amd64 package and checksum from an available [GitHub release](https://github.com/NKS01X/rustbrowser/releases) or the current build's GitHub Actions artifacts. For a package from this branch, verify the checksum before installing:
 
-CEF Views. The window, the layout and the browser surface are all provided by CEF itself, so there is no GTK/Qt dependency, no extra toolkit to initialise at startup, and nothing to keep in sync with a second event loop. The tab strip and URL bar (later milestones) will be CEF Views components too.
-
-## Layout
-
-| Crate | Purpose | Milestone |
-|---|---|---|
-| `crates/browser` | UI shell, CEF integration | M1 |
-| `crates/netfilter` | adblock-based request filtering | M2 |
-| `crates/tabs` | TabManager state machine | M3 |
-| `crates/listupdater` | daily filter-list refresh | M4 |
-| `crates/bench` | benchmark harness | M5 |
-| `crates/cef-updater` | CEF updater binary | M6 |
-| `frontend/` | HTML/CSS/JS "Deck" frontend — the browser's whole face (orbits, streams, command bar, board, library, settings) | M1 |
-
-## Frontend: The Deck (`frontend/`)
-
-The browser's entire UI is a dependency-free HTML/CSS/JS app in [`frontend/`](frontend/) —
-a keyboard-first "command deck" (workspace orbits, stream tabs, command bar, `Ctrl+K` palette,
-kanban board of streams, library/timeline/downloads/settings as built-in pages, insight panel).
-
-Preview it in any browser, no build step:
-
-```bash
-python3 -m http.server 8080 --directory frontend   # → http://localhost:8080
+```sh
+sha256sum --ignore-missing --check SHA256SUMS.txt
+sudo apt install ./rustbrowser_*_amd64.deb
+rustbrowser
 ```
 
-The native M1 shell loads the same deck as its initial surface: with no URL argument,
-`crates/browser` resolves `frontend/index.html` (override with `NIKBROWSE_FRONTEND_DIR`)
-and points CEF at it via `file://`. Pass a URL to override, e.g. `browser https://example.com`.
-See [`frontend/README.md`](frontend/README.md) for the full tour and the
-real-vs-simulated honesty ledger.
+To open a link from another application, choose NikBrowse as the default browser in Ubuntu's settings. The launcher accepts HTTP and HTTPS URLs as well as local file URLs. Use **Open file** in the browser menu to open a document from disk. The package loads the AppArmor profile required by Ubuntu's Chromium user-namespace sandbox.
 
-## Native wiring (what the shell does for real)
+The versioned update script downloads and checks the GitHub release package before asking APT to install it. For this private repository, sign in with GitHub CLI before using `scripts/update.sh`.
 
-- **Tabs (M3)**: one `BrowserView` per tab, owned by the `tabs::TabManager`
-  state machine. Switch = `set_visible` + `was_hidden`; background tabs are
-  discarded after 10 min idle or under memory pressure (PSI/`MemAvailable`,
-  checked every 60 s) and rebuilt from their snapshot on return.
-  Shell-owned shortcuts: `Ctrl+T` new tab · `Ctrl+W` close tab ·
-  `Ctrl(+Shift)+Tab` cycle · `Ctrl+1…9` jump · `Ctrl+D` bookmark (web pages).
-- **Blocking (M2/M4)**: every resource load goes through a CEF
-  `ResourceRequestHandler` backed by the `adblock` engine, with proper
-  CEF→adblock request-type mapping. Boots from the cached list in
-  `<profile>/filters/easylist.txt` (or a tiny built-in starter set) and
-  refreshes it daily in the background — atomic swap, bad downloads never
-  replace a good list. List URL override: `NIKBROWSE_FILTER_URL`.
-  The blocked-request count is printed at exit.
-- **Records (M8/M9)**: history, bookmarks and download state changes are
-  appended as JSONL in the profile dir (`~/.local/share/rustbrowser/profile/`:
-  `history.jsonl`, `bookmarks.jsonl`, `downloads.jsonl`). Downloads are real:
-  files land in `$XDG_DOWNLOAD_DIR`/`~/Downloads` with sanitized,
-  de-duplicated names.
-- **Deck bridge (IPC)**: Deck frames get `window.nikbrowse.invoke(cmd, args)`
-  (Promise-based), carried by CEF process messages to the shell. Commands
-  v1: `ping`, `stats`, `tab.list`/`new`/`activate`/`close`, `bookmark.add`,
-  `records.tail`, `window.minimize`/`toggle_maximize`/`close`. The Deck's
-  blocked counter and title-bar window controls are real when running
-  natively.
+## Use the browser
 
-Not yet (by design): persistent Deck-stream ↔ native-tab mapping (streams
-aren't the shell tabs yet — the palette lists shell tabs and the command bar
-opens them natively), a `nimrod://` scheme handler (the Deck loads via
-`file://`), popup/devtools windows, per-tab back/forward buttons in native
-chrome.
+- Use the address bar to visit a site or search. The toolbar provides back, forward, reload, bookmarks, and the browser menu.
+- Open, pin, or close tabs in the sidebar. Switch workspaces in the title bar or manage tab lanes from the Board.
+- Open bookmarks, history, downloads, and settings from the rail or the browser menu. The menu also exposes find, zoom, printing, developer tools, and private tabs.
+- Use **Ctrl+L** for the address bar, **Ctrl+T** for a new tab, **Ctrl+Shift+T** to reopen the last closed tab, and **Ctrl+K** for the command palette.
 
-## Build and run (Ubuntu 24.04, X11 or Wayland)
+The default profile is `${XDG_DATA_HOME:-$HOME/.local/share}/rustbrowser/profile`. Private tabs use a separate in-memory Chromium context and are excluded from browsing history and session restore. Files you download in a private tab still go to your Downloads folder.
 
-Prerequisites (one time):
+## Build and test
 
-```bash
-sudo apt install build-essential pkg-config libx11-dev libnss3 libgbm1 libxkbcommon0 libasound2t64
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
+Install Rust, the system dependencies listed in [CI](.github/workflows/rustbrowser.yml), and the pinned CEF runtime:
 
-CEF (about 300 MB) is downloaded and extracted by the `cef-dll-sys` build script on the first build. Pin its location so it is only downloaded once:
-
-```bash
+```sh
+cargo install export-cef-dir --version '=156.6.0' --locked
 export CEF_PATH="$HOME/.local/share/cef/156.6.0"
-cargo build -p browser           # first run downloads CEF
+export-cef-dir --force "$CEF_PATH"
+export LD_LIBRARY_PATH="$CEF_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cargo test --locked --workspace --exclude bench
+cargo build --locked -p browser
 ```
 
-Ubuntu 24.04 blocks unprivileged user namespaces, which Chromium's sandbox needs. Install the AppArmor profile (grants `userns` only; otherwise unconfined):
+Ubuntu 24.04 needs a local AppArmor profile attached to the binary's actual path when launching a development build. Prefer building and installing the package for an end-to-end test. To exercise the installed package, run `xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py` with Xvfb and Python's `websocket-client` available. Publishing and smoke testing use the same [packaging script](scripts/package-linux.sh).
 
-```bash
-sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser
-sudo apparmor_parser -r /etc/apparmor.d/rustbrowser
+For a browser-only UI preview, serve `frontend/` as static files. The preview uses sample data and embedded sites. The desktop build uses native views and embeds the trusted Deck assets directly in its binary.
+
+```sh
+python3 -m http.server 3000 --directory frontend
 ```
-
-Run (pass a URL as the only argument; with none, the Deck from `frontend/` opens — or the built-in start page when the deck is not found):
-
-```bash
-LD_LIBRARY_PATH="$CEF_PATH" ./target/debug/browser chrome://sandbox
-```
-
-Only one instance runs per profile (`~/.local/share/rustbrowser/profile`). Launching again hands the URL to the running window and exits.
-
-The sandbox is never disabled: `no_sandbox` is 0, and `switches.rs` lists flags (`--no-sandbox` etc.) that must never be passed, covered by a unit test.
-
-## Confirming the sandbox is active (M1)
-
-With the browser open on a real page, in another terminal:
-
-```bash
-# 1. Child processes are seccomp-filtered and cannot gain privileges
-for p in $(pgrep -f 'target/debug/browser.*--type=(renderer|gpu-process|utility)'); do
-  echo "pid $p: $(grep -E '^(Seccomp|NoNewPrivs):' /proc/$p/status | tr '\n' ' ')"; done
-# expect Seccomp: 2 and NoNewPrivs: 1 on the renderer
-
-# 2. The renderer lives in its own user + pid + net namespaces
-for p in $(pgrep -f 'target/debug/browser.*--type=renderer'); do
-  echo "pid $p: $(readlink /proc/$p/ns/user) vs ours $(readlink /proc/$$/ns/user)"; done
-
-# 3. No process was started with a sandbox-disabling flag
-! pgrep -af 'no-sandbox|disable-setuid-sandbox|disable-seccomp-filter-sandbox'
-```
-
-Also read `chrome://sandbox` inside the window: it should report the user namespace sandbox and the seccomp-BPF sandbox as active.

@@ -31,7 +31,13 @@ NB.pages = (() => {
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const hashHue = (str) => { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h % 360; };
-  const domainOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return String(url); } };
+  const domainOf = (url) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "file:") return decodeURIComponent(parsed.pathname.split("/").pop()) || "Local file";
+      return parsed.hostname.replace(/^www\./, "");
+    } catch { return String(url); }
+  };
   const favicon = (url, label) => {
     const d = domainOf(url);
     const letter = esc((label || d || "N").trim().charAt(0).toUpperCase());
@@ -52,68 +58,78 @@ NB.pages = (() => {
   /* ───────────────────────── HOME DECK ───────────────────────── */
   function home(el, api) {
     const s = store();
-    const hour = new Date().getHours();
-    const greeting = hour < 5 ? "Night owl mode" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-
+    const active = NB.store.activeTab();
+    const personal = active?.private;
     el.innerHTML = `
-      <div class="page home-page">
+      <main class="page home-page">
         <div class="home-inner">
-          <div class="home-top">
-            <div>
-              <p class="home-greeting">${greeting} · Nik</p>
-              <div class="home-clock" data-clock>--:--</div>
+          <section class="home-top">
+            <div class="home-intro">
+              <p class="home-greeting">${esc(seed.orbits.find(orbit => orbit.id === s.orbit)?.label || "Personal")} workspace</p>
+              <h1>${personal ? "Private browsing" : "Start browsing"}</h1>
+              ${personal ? '<p>Private tabs keep site data isolated and are excluded from history and session restore.</p>' : ""}
+              <form id="homeSearch" class="home-search" autocomplete="off">
+                ${icon("globe", 19)}
+                <input aria-label="Search or enter an address" placeholder="Search or enter an address" spellcheck="false" />
+                <button type="submit" aria-label="Go">${icon("arrowRight", 19)}</button>
+              </form>
+            </div>
+            <div class="home-time">
+              <div class="home-clock" data-clock></div>
               <div class="home-date" data-fulldate></div>
             </div>
-            <div class="intention-box">
-              <label for="intentionInput">Today’s intention</label>
-              <input id="intentionInput" class="intention-input" type="text" maxlength="90"
-                     placeholder="One sentence for today…" autocomplete="off" />
-            </div>
-          </div>
+          </section>
 
+          ${personal ? "" : `
           <div class="home-grid">
             <div class="home-panel">
-              <h3>Flight deck <a href="nimrod://settings" data-nav>Configure →</a></h3>
+              <h3>Quick links</h3>
               <div class="tile-grid">
                 ${seed.tiles.map(t => `
                   <button class="tile" data-url="${esc(t.url)}" title="${esc(t.url)}">
                     <span class="tile-icon" style="background:${esc(t.tint)}">${icon(t.icon, 20)}</span>
                     <span class="tile-name">${esc(t.name)}</span>
-                    ${t.badge ? `<span class="tile-badge">${esc(t.badge)}</span>` : ""}
                   </button>`).join("")}
               </div>
               <div class="home-stats">
                 <div class="hstat"><b data-stat="blocked">0</b><span>blocked</span></div>
                 <div class="hstat"><b>${s.tabs.length}</b><span>streams</span></div>
-                <div class="hstat"><b>${s.bookmarks.length}</b><span>bookmarks</span></div>
-                <div class="hstat"><b>118,204</b><span>rules loaded</span></div>
+                <div class="hstat"><a href="nimrod://library" data-nav>Bookmarks →</a></div>
               </div>
             </div>
 
             <div class="home-panel">
               <h3>Reading queue <a href="nimrod://library" data-nav>Library →</a></h3>
               <div class="queue-list">
-                ${s.queue.map(q => `
-                  <label class="queue-item ${q.done ? "done" : ""}" data-qid="${esc(q.id)}">
-                    <input type="checkbox" ${q.done ? "checked" : ""} />
-                    <span class="queue-title">${esc(q.title)}</span>
+                ${s.queue.length ? s.queue.map(q => `
+                  <div class="queue-item ${q.done ? "done" : ""}" data-qid="${esc(q.id)}">
+                    <input type="checkbox" aria-label="Mark ${esc(q.title)} as read" ${q.done ? "checked" : ""} />
+                    ${q.url ? `<button type="button" class="queue-title" data-queue-url="${esc(q.url)}">${esc(q.title)}</button>` :
+                      `<span class="queue-title">${esc(q.title)}</span>`}
                     <span class="queue-source">${esc(q.source)}</span>
-                  </label>`).join("")}
+                    <button type="button" class="queue-remove" aria-label="Remove ${esc(q.title)} from reading list">${icon("x", 13)}</button>
+                  </div>`).join("") : '<p class="queue-empty">Use Read later in the page’s Insight panel to save an article.</p>'}
               </div>
             </div>
-          </div>
+          </div>`}
         </div>
-      </div>`;
+      </main>`;
 
+    el.querySelector("#homeSearch").addEventListener("submit", event => {
+      event.preventDefault();
+      api.submitCommand(event.currentTarget.querySelector("input").value);
+    });
     /* bindings */
     el.querySelectorAll("[data-url]").forEach(b => b.addEventListener("click", () => api.navigate(b.dataset.url)));
     el.querySelectorAll("[data-nav]").forEach(a => a.addEventListener("click", (e) => { e.preventDefault(); api.navigate(a.getAttribute("href")); }));
 
-    const intention = el.querySelector("#intentionInput");
-    intention.value = s.settings.intention || "";
-    intention.addEventListener("input", () => { s.settings.intention = intention.value; NB.store.save(); });
-
     el.querySelectorAll(".queue-item").forEach(item => {
+      item.querySelector("[data-queue-url]")?.addEventListener("click", event => api.navigate(event.currentTarget.dataset.queueUrl));
+      item.querySelector(".queue-remove").addEventListener("click", () => {
+        s.queue = s.queue.filter(entry => entry.id !== item.dataset.qid);
+        NB.store.save();
+        home(el, api);
+      });
       item.querySelector("input").addEventListener("change", (e) => {
         const q = s.queue.find(q => q.id === item.dataset.qid);
         if (q) { q.done = e.target.checked; NB.store.save(); item.classList.toggle("done", q.done); }
@@ -135,9 +151,8 @@ NB.pages = (() => {
       el.innerHTML = `
         <div class="page">
           <div class="page-header">
-            <div class="page-kicker">Stream board · ${esc(s.orbit)} orbit</div>
-            <h1>Where your attention goes</h1>
-            <p class="page-sub">${tabs.length} stream${tabs.length === 1 ? "" : "s"} in this orbit. Drag cards between lanes — the first Now card is your focus.</p>
+            <h1>Tab board</h1>
+            <p class="page-sub">Organize this workspace by dragging tabs between lanes.</p>
           </div>
           <div class="board-wrap">
             ${lanes.map(lane => {
@@ -164,7 +179,6 @@ NB.pages = (() => {
                 </div>`;
             }).join("")}
           </div>
-          <p class="board-hint">tip — boards are per orbit: switch orbits from the title strip to board Work or Research streams.</p>
         </div>`;
 
       el.querySelectorAll(".board-card").forEach(card => {
@@ -179,7 +193,7 @@ NB.pages = (() => {
         });
         card.addEventListener("dragend", () => card.classList.remove("dragging"));
         card.querySelector(".lane-select").addEventListener("change", (e) => {
-          NB.store.updateTab(card.dataset.id, { lane: e.target.value });
+          api.updateTab(card.dataset.id, { lane: e.target.value });
           api.onTabsChanged();
           render();
         });
@@ -190,7 +204,7 @@ NB.pages = (() => {
         col.addEventListener("drop", (e) => {
           e.preventDefault(); col.classList.remove("drag-over");
           const id = e.dataTransfer.getData("text/plain");
-          if (id) { NB.store.updateTab(id, { lane: col.dataset.lane }); api.onTabsChanged(); render(); }
+          if (id) { api.updateTab(id, { lane: col.dataset.lane }); api.onTabsChanged(); render(); }
         });
       });
     };
@@ -208,11 +222,13 @@ NB.pages = (() => {
         (filter === "all" || b.tag === filter) &&
         (!q || (b.title + " " + b.url).toLowerCase().includes(q)));
       el.innerHTML = `
-        <div class="page">
-          <div class="page-header">
-            <div class="page-kicker">Library · ${s.bookmarks.length} saved</div>
-            <h1>Everything worth keeping</h1>
-            <p class="page-sub">One bookmark per truth. Search, filter by orbit, or press Ctrl+D on any page.</p>
+        <div class="page" data-record-view="bookmarks">
+          <div class="page-header page-header-row">
+            <div><h1>Bookmarks</h1><p class="page-sub">Press Ctrl+D while browsing to save a page.</p></div>
+            ${api.native ? `<div class="settings-actions">
+              <label class="ghost-btn bookmark-import">Import HTML <input id="bookmarkImport" type="file" accept=".html,.htm,text/html" /></label>
+              <button type="button" class="ghost-btn" id="bookmarkExport">Export HTML</button>
+            </div>` : ""}
           </div>
           <div class="search-row"><input class="search-input" id="libSearch" type="text" placeholder="Search bookmarks…" value="${esc(q)}" autocomplete="off" spellcheck="false" /></div>
           <div class="chip-row">${tags.map(t => `<button class="chip ${t === filter ? "active" : ""}" data-tag="${esc(t)}">${esc(t)}</button>`).join("")}</div>
@@ -226,6 +242,30 @@ NB.pages = (() => {
           : `<div class="empty-state"><b>Nothing matches</b>Try a different search or tag filter.</div>`}
         </div>`;
 
+      el.querySelector("#bookmarkImport")?.addEventListener("change", async event => {
+        const file = event.currentTarget.files[0];
+        if (!file) return;
+        if (file.size > 4 * 1024 * 1024) {
+          api.toast("Choose a bookmark file smaller than 4 MB.");
+          return;
+        }
+        try {
+          const document = new DOMParser().parseFromString(await file.text(), "text/html");
+          const items = [...document.querySelectorAll("a[href]")].map(link => ({
+            title: link.textContent.trim(), url: link.getAttribute("href"),
+          }));
+          const result = await api.invoke("bookmarks.import", { items });
+          api.toast(`Imported ${result.count} bookmarks`);
+        } catch (error) {
+          api.toast(error.message);
+        }
+      });
+      el.querySelector("#bookmarkExport")?.addEventListener("click", () => {
+        const links = s.bookmarks.map(item => `<DT><A HREF="${esc(item.url)}">${esc(item.title)}</A>`).join("\n");
+        const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<meta charset="utf-8">\n<title>Bookmarks</title>\n<DL><p>\n${links}\n</DL><p>`;
+        triggerBlobDownload("nikbrowse-bookmarks.html", html, "text/html");
+      });
+
       const input = el.querySelector("#libSearch");
       input.addEventListener("input", () => { q = input.value.trim().toLowerCase(); render(); input.focus(); input.setSelectionRange(q.length, q.length); });
       el.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => { filter = c.dataset.tag; render(); }));
@@ -235,10 +275,16 @@ NB.pages = (() => {
       }));
       el.querySelectorAll("[data-remove]").forEach(btn => btn.addEventListener("click", (e) => {
         e.preventDefault();
+        if (api.native) {
+          api.invoke("records.remove", { kind: "bookmarks", url: btn.dataset.remove })
+            .then(() => api.refreshRecords("bookmarks")).catch(error => api.toast(error.message));
+          return;
+        }
         const i = s.bookmarks.findIndex(b => b.url === btn.dataset.remove);
         if (i >= 0) { const [gone] = s.bookmarks.splice(i, 1); NB.store.save(); api.toast(`Removed “${gone.title.slice(0, 48)}”`); render(); }
       }));
     };
+    watchRecords(el, "bookmarks", render);
     render();
   }
 
@@ -255,7 +301,7 @@ NB.pages = (() => {
         groups.get(day).push(h);
       }
       el.innerHTML = `
-        <div class="page">
+        <div class="page" data-record-view="history">
           <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
             <div>
               <div class="page-kicker">Timeline · ${s.history.length} entries</div>
@@ -281,11 +327,43 @@ NB.pages = (() => {
       const input = el.querySelector("#histSearch");
       input.addEventListener("input", () => { q = input.value.trim().toLowerCase(); render(); input.focus(); input.setSelectionRange(q.length, q.length); });
       el.querySelector("#clearHistory").addEventListener("click", () => {
-        if (confirm("Clear all timeline history on this device?")) { s.history = []; NB.store.save(); api.toast("Timeline cleared"); render(); }
+        if (!confirm("Clear browsing history on this device?")) return;
+        if (api.native) {
+          api.invoke("records.clear", { kind: "history" })
+            .then(() => api.refreshRecords("history")).catch(error => api.toast(error.message));
+        } else {
+          s.history = []; NB.store.save(); render();
+        }
       });
       el.querySelectorAll(".history-entry").forEach(b => b.addEventListener("click", () => api.navigate(b.dataset.url)));
     };
+    watchRecords(el, "history", render);
     render();
+  }
+
+  let recordListener;
+  function watchRecords(el, kind, render) {
+    if (!window.NativeBridge.available) return;
+    if (recordListener) window.removeEventListener("deck:records", recordListener);
+    recordListener = (event) => {
+      if (!el.querySelector(`[data-record-view="${kind}"]`)) {
+        window.removeEventListener("deck:records", recordListener);
+        recordListener = undefined;
+        return;
+      }
+      if (event.detail === kind) {
+        const input = el.querySelector(".search-input");
+        const selected = input === document.activeElement && input
+          ? [input.selectionStart, input.selectionEnd] : null;
+        render();
+        if (selected) {
+          const next = el.querySelector(".search-input");
+          next.focus();
+          next.setSelectionRange(...selected);
+        }
+      }
+    };
+    window.addEventListener("deck:records", recordListener);
   }
 
   /* ───────────────────────── DOWNLOADS ───────────────────────── */
@@ -335,218 +413,221 @@ NB.pages = (() => {
     ].join("\n"),
   };
 
+  const bytes = (size) => {
+    if (!Number.isFinite(size) || size < 0) return "Unknown size";
+    const unit = Math.min(3, Math.floor(Math.log(Math.max(1, size)) / Math.log(1024)));
+    return `${(size / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${["B", "KB", "MB", "GB"][unit]}`;
+  };
+
   function downloads(el, api) {
     const s = store();
     const render = () => {
       el.innerHTML = `
-        <div class="page">
-          <div class="page-header">
-            <div class="page-kicker">Downloads</div>
-            <h1>Things that landed</h1>
-            <p class="page-sub">Starter kit files are generated on-device — real files, no network round-trip.</p>
+        <main class="page" data-record-view="downloads">
+          <div class="page-header page-header-row">
+            <div><h1>Downloads</h1><p class="page-sub">Completed files are saved to your Downloads folder.</p></div>
+            ${api.native && s.downloads.length ? '<button type="button" class="ghost-btn" id="clearDownloads">Clear list</button>' : ""}
           </div>
-          <div class="dl-actions">
+          ${!api.native ? `<div class="dl-actions">
             ${Object.keys(starterFiles).map(name => `<button class="ghost-btn" data-starter="${esc(name)}">${icon("file", 14)} ${esc(name)}</button>`).join("")}
-            <button class="ghost-btn" id="simulateBig">${icon("download", 14)} Simulate large download</button>
-          </div>
+          </div>` : ""}
           <div id="dlList">
-            ${s.downloads.map((d, i) => `
-              <div class="dl-item" data-idx="${i}">
+            ${s.downloads.length ? s.downloads.map(d => {
+              const active = d.state === "active" || d.state === "paused";
+              const name = d.name || (d.file || "").split("/").pop() || "Download";
+              const progress = d.total_bytes > 0 ? Math.min(100, Math.round((d.received_bytes || 0) / d.total_bytes * 100)) : null;
+              const status = { active: "Downloading", paused: "Paused", complete: "Completed",
+                done: "Completed", cancelled: "Cancelled", interrupted: "Interrupted" }[d.state] || "Pending";
+              return `<article class="dl-item">
                 <div class="dl-icon">${icon("file", 20)}</div>
                 <div class="dl-meta">
-                  <div class="dl-name">${esc(d.name)}</div>
-                  <div class="dl-sub">${esc(d.size)} · ${esc(fmtDay(d.time))} ${esc(fmtTime(d.time))}</div>
+                  <div class="dl-name" title="${esc(d.file || name)}">${esc(name)}</div>
+                  <div class="dl-sub">${esc(active ? bytes(d.received_bytes) + " of " + bytes(d.total_bytes) : d.size || bytes(d.total_bytes))}</div>
+                  ${active ? (progress === null ? '<progress aria-label="Download progress"></progress>' :
+                    `<progress aria-label="Download progress" max="100" value="${progress}"></progress>`) : ""}
                 </div>
-                <span class="dl-state done">Done</span>
-              </div>`).join("")}
+                <span class="dl-state ${status === "Completed" ? "done" : ""}">${status}</span>
+                ${d.controllable ? `<button type="button" class="ghost-btn small" data-download="${d.id}" data-control="${d.state === "paused" ? "resume" : "pause"}">${d.state === "paused" ? "Resume" : "Pause"}</button>
+                <button type="button" class="ghost-btn small" data-download="${d.id}" data-control="cancel">Cancel</button>` : ""}
+                ${d.state === "complete" && d.file ? `<button type="button" class="ghost-btn small" data-reveal="${esc(d.file)}">Show in folder</button>` : ""}
+              </article>`;
+            }).join("") : '<p class="empty-state">Your downloads will appear here.</p>'}
           </div>
-        </div>`;
-
-      el.querySelectorAll("[data-starter]").forEach(btn => btn.addEventListener("click", () => {
-        const name = btn.dataset.starter;
-        triggerBlobDownload(name, starterFiles[name](), name.endsWith(".md") ? "text/markdown" : "text/plain");
-        recordDownload(name, `${(starterFiles[name]().length / 1024).toFixed(1)} KB`);
-        api.toast(`Saved ${name}`);
+        </main>`;
+      el.querySelectorAll("[data-starter]").forEach(button => button.addEventListener("click", () => {
+        const name = button.dataset.starter;
+        const text = starterFiles[name]();
+        triggerBlobDownload(name, text, name.endsWith(".md") ? "text/markdown" : "text/plain");
+        s.downloads.unshift({ name, size: bytes(text.length), time: new Date().toISOString(), state: "done" });
+        NB.store.save();
+        render();
       }));
-
-      el.querySelector("#simulateBig").addEventListener("click", () => {
-        const name = `nikbrowse-cef-symbols-${Date.now().toString(36)}.zip`;
-        const item = document.createElement("div");
-        item.className = "dl-item";
-        item.innerHTML = `
-          <div class="dl-icon">${icon("download", 20)}</div>
-          <div class="dl-meta">
-            <div class="dl-name">${esc(name)}</div>
-            <div class="dl-sub">84.2 MB · just now</div>
-            <div class="dl-progress"><div class="dl-fill"></div></div>
-          </div>
-          <span class="dl-state">0%</span>`;
-        el.querySelector("#dlList").prepend(item);
-        const fill = item.querySelector(".dl-fill");
-        const stateChip = item.querySelector(".dl-state");
-        let pct = 0;
-        const tick = setInterval(() => {
-          pct = Math.min(100, pct + 3 + Math.random() * 9);
-          fill.style.width = pct + "%";
-          stateChip.textContent = pct >= 100 ? "Done" : Math.floor(pct) + "%";
-          if (pct >= 100) {
-            clearInterval(tick);
-            stateChip.classList.add("done");
-            recordDownload(name, "84.2 MB");
-            triggerBlobDownload(name.replace(/\.zip$/, ".txt"), "This stand-in file proves the download pipeline works end to end.\nGet the real CEF symbols from the CEF distribution.\n");
-            api.toast("Download complete");
-          }
-        }, 90);
+      el.querySelectorAll("[data-control]").forEach(button => button.addEventListener("click", () => {
+        api.invoke("download.control", { id: Number(button.dataset.download), action: button.dataset.control })
+          .catch(error => api.toast(error.message));
+      }));
+      el.querySelectorAll("[data-reveal]").forEach(button => button.addEventListener("click", () => {
+        api.invoke("download.reveal", { file: button.dataset.reveal }).catch(error => api.toast(error.message));
+      }));
+      el.querySelector("#clearDownloads")?.addEventListener("click", () => {
+        api.invoke("records.clear", { kind: "downloads" }).then(() => api.refreshRecords("downloads"))
+          .catch(error => api.toast(error.message));
       });
     };
-
-    const recordDownload = (name, size) => {
-      s.downloads.unshift({ name, size, state: "done", time: new Date().toISOString() });
-      NB.store.save();
-    };
-
+    watchRecords(el, "downloads", render);
     render();
+    if (api.native) api.refreshRecords("downloads").catch(error => api.toast(error.message));
   }
 
   /* ───────────────────────── SETTINGS ───────────────────────── */
   function settings(el, api) {
-    const s = store();
-    const set = s.settings;
+    const set = store().settings;
+    const accents = [["aurora", "#8ee2ba"], ["ember", "#ffb020"], ["orchid", "#e879f9"], ["mint", "#34d399"]];
+    const stamp = {};
     const render = () => {
       el.innerHTML = `
-        <div class="page">
-          <div class="page-header">
-            <div class="page-kicker">Settings · stored on this device</div>
-            <h1>Make NikBrowse yours</h1>
-            <p class="page-sub">Every control below is live — wired to the same store the native build will use.</p>
-          </div>
+        <main class="page" data-settings-page>
+          <div class="page-header"><h1>Settings</h1></div>
           <div class="settings-grid">
-
-            <div class="settings-card">
+            <section class="settings-card">
               <h3>Appearance</h3>
-              <p>Theme and accent for the whole deck. Midnight is pure-black for OLED panels.</p>
               <div class="setting-row"><div><b>Theme</b></div>
-                <div class="segmented" id="themeSeg">
-                  ${["dark", "light", "midnight"].map(t => `<button data-theme-opt="${t}" class="${set.theme === t ? "active" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
+                <div class="segmented">${["dark", "light", "midnight"].map(theme =>
+                  `<button data-theme-opt="${theme}" aria-pressed="${set.theme === theme}" class="${set.theme === theme ? "active" : ""}">${theme}</button>`).join("")}</div>
+              </div>
+              <div class="setting-row"><div><b>Accent</b></div>
+                <div class="swatch-row">${accents.map(([name, color]) =>
+                  `<button class="swatch ${set.accent === name ? "active" : ""}" aria-pressed="${set.accent === name}"
+                      data-accent-opt="${name}" style="background:${color}" aria-label="${name}"></button>`).join("")}</div>
+              </div>
+            </section>
+            <section class="settings-card">
+              <h3>Search</h3>
+              <label class="setting-row"><div><b>Default search engine</b></div>
+                <select id="searchProvider" aria-label="Default search engine">
+                  ${[["duckduckgo", "DuckDuckGo"], ["google", "Google"], ["brave", "Brave Search"]].map(([key, name]) =>
+                    `<option value="${key}" ${(set.searchProvider || "duckduckgo") === key ? "selected" : ""}>${name}</option>`).join("")}
+                </select>
+              </label>
+            </section>
+            <section class="settings-card">
+              <h3>On startup</h3>
+              <div class="setting-row">
+                <div><b>Open on launch</b></div>
+                <div class="segmented">
+                  <button data-startup-opt="home" class="${set.startup === "home" ? "active" : ""}">Home</button>
+                  <button data-startup-opt="restore" class="${set.startup === "restore" ? "active" : ""}">Previous tabs</button>
                 </div>
               </div>
-              <div class="setting-row"><div><b>Accent</b><small>Aurora · Ember · Orchid · Mint</small></div>
-                <div class="swatch-row" id="accentSwatches">
-                  ${[["aurora","linear-gradient(135deg,#35e0c5,#8b5cf6)"],["ember","linear-gradient(135deg,#ffb020,#ff5470)"],["orchid","linear-gradient(135deg,#e879f9,#818cf8)"],["mint","linear-gradient(135deg,#34d399,#22d3ee)"]]
-                    .map(([id, bg]) => `<button class="swatch ${set.accent === id ? "active" : ""}" data-accent-opt="${id}" style="background:${bg}" aria-label="${id}"></button>`).join("")}
+              ${api.native ? `<label class="setting-row">
+                <div><b>Memory saver</b><small>Inactive tabs may reload when you switch back.</small></div>
+                <span class="switch"><input id="memorySaver" type="checkbox" ${set.memorySaver ? "checked" : ""} />
+                  <span class="switch-track"></span><span class="switch-thumb"></span></span>
+              </label>` : ""}
+            </section>
+            ${api.native ? `
+              <section class="settings-card">
+                <h3>Privacy</h3>
+                <label class="setting-row"><div><b>Block ads and trackers</b><small>Uses EasyList, refreshed daily.</small></div>
+                  <span class="switch"><input id="blockingSetting" type="checkbox" ${set.blockTrackers ? "checked" : ""} />
+                    <span class="switch-track"></span><span class="switch-thumb"></span></span>
+                </label>
+                <div class="settings-actions">
+                  <button class="ghost-btn" id="updateFilters">Refresh EasyList</button>
+                  <button class="ghost-btn" id="clearCookies">Clear cookies and cache…</button>
                 </div>
-              </div>
-            </div>
-
-            <div class="settings-card">
-              <h3>Startup</h3>
-              <p>What a fresh window shows. Session restore reopens your streams.</p>
-              <div class="setting-row"><div><b>Open on launch</b></div>
-                <div class="segmented" id="startupSeg">
-                  <button data-startup-opt="home" class="${set.startup === "home" ? "active" : ""}">Home Deck</button>
-                  <button data-startup-opt="restore" class="${set.startup === "restore" ? "active" : ""}">Restore session</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="settings-card">
-              <h3>Shield <span class="card-tag" style="margin-left:6px">M2 · M4</span></h3>
-              <p>Filtering simulated here; enforced by netfilter + listupdater in the native build.</p>
-              ${[
-                ["blockTrackers", "Block trackers & ads", "EasyList + EasyPrivacy via adblock-rust"],
-                ["blockThirdPartyCookies", "Block third-party cookies", "Cookie isolation per site instance"],
-                ["httpsOnly", "HTTPS-only mode", "Auto-upgrade, warn on plain HTTP"],
-                ["clearOnExit", "Clear data on exit", "Cookies, cache and site data wiped on quit"],
-              ].map(([key, label, desc]) => `
-                <div class="setting-row"><div><b>${label}</b><small>${desc}</small></div>
-                  <label class="switch"><input type="checkbox" data-setting="${key}" ${set[key] ? "checked" : ""} /><span class="switch-track"></span><span class="switch-thumb"></span></label>
-                </div>`).join("")}
+              </section>` : ""}
+            <section class="settings-card">
+              <h3>Browser data</h3>
               <div class="settings-actions">
-                <button class="ghost-btn" id="updateFilters">${icon("bolt", 14)} Update filter lists</button>
+                <button class="ghost-btn" id="exportSession">${icon("download", 14)} Export session</button>
+                ${api.native ? '<button class="ghost-btn" id="gotoAbout">About NikBrowse</button>' :
+                  '<button class="danger-link" id="resetDeck">Reset preview</button>'}
               </div>
-            </div>
-
-            <div class="settings-card">
-              <h3>Data</h3>
-              <p>Export everything as JSON, or return the deck to factory state.</p>
-              <div class="settings-actions">
-                <button class="ghost-btn" id="exportSession">${icon("download", 14)} Export session JSON</button>
-                <button class="danger-link" id="resetDeck">Reset NikBrowse…</button>
-              </div>
-            </div>
-
-            <div class="settings-card">
-              <h3>About</h3>
-              <div class="about-logo">
-                <svg viewBox="0 0 64 64" width="46" height="46"><circle cx="32" cy="32" r="29" fill="none" stroke="var(--accent)" stroke-width="4"/><circle cx="32" cy="32" r="8.5" fill="var(--accent)"/><circle cx="32" cy="32" r="19" fill="none" stroke="var(--accent-2)" stroke-width="3" stroke-dasharray="5 9" stroke-linecap="round"/></svg>
-                <div><b>NikBrowse</b><span>v0.1.7 · “the deck”</span></div>
-              </div>
-              <div class="about-facts">
-                <div><span>Shell</span><span>Rust · CEF 156.6.0</span></div>
-                <div><span>UI toolkit</span><span>CEF Views + this deck</span></div>
-                <div><span>Filter engine</span><span>adblock-rust (M2)</span></div>
-                <div><span>Profile</span><span>~/.config/nikbrowse (0700)</span></div>
-              </div>
-              <div class="settings-actions" style="margin-top:14px">
-                <button class="ghost-btn" id="gotoAbout">Full about page ${icon("arrowRight", 13)}</button>
-              </div>
-            </div>
-
+            </section>
           </div>
-        </div>`;
-
-      el.querySelectorAll("[data-theme-opt]").forEach(b => b.addEventListener("click", () => api.setTheme(b.dataset.themeOpt)));
-      el.querySelectorAll("[data-accent-opt]").forEach(b => b.addEventListener("click", () => api.setAccent(b.dataset.accentOpt)));
-      el.querySelectorAll("[data-startup-opt]").forEach(b => b.addEventListener("click", () => { s.settings.startup = b.dataset.startupOpt; NB.store.save(); render(); }));
-      el.querySelectorAll("[data-setting]").forEach(t => t.addEventListener("change", () => { s.settings[t.dataset.setting] = t.checked; NB.store.save(); api.toast(t.checked ? "Enabled" : "Disabled"); }));
-      el.querySelector("#updateFilters").addEventListener("click", () => {
-        api.toast("Refreshing EasyList + EasyPrivacy…");
-        setTimeout(() => api.toast("Filter lists updated — 118,204 rules (simulated)"), 1100);
+        </main>`;
+      const refresh = async (operation, button) => {
+        const buttonText = button?.textContent;
+        if (button) button.disabled = true;
+        try { await operation(); } catch (error) { api.toast(error.message); }
+        finally { if (button?.isConnected) { button.disabled = false; button.textContent = buttonText; } }
+      };
+      el.querySelectorAll("[data-theme-opt]").forEach(button => button.addEventListener("click", () => { api.setTheme(button.dataset.themeOpt); render(); }));
+      el.querySelectorAll("[data-accent-opt]").forEach(button => button.addEventListener("click", () => { api.setAccent(button.dataset.accentOpt); render(); }));
+      el.querySelector("#searchProvider").addEventListener("change", event => {
+        set.searchProvider = event.currentTarget.value;
+        NB.store.save();
       });
-      el.querySelector("#exportSession").addEventListener("click", () => {
-        triggerBlobDownload("nikbrowse-session.json", JSON.stringify({ exportedAt: new Date().toISOString(), ...NB.store.state }, null, 2), "application/json");
-        api.toast("Session exported as JSON");
+      el.querySelectorAll("[data-startup-opt]").forEach(button => button.addEventListener("click", () => refresh(async () => {
+        const choice = button.dataset.startupOpt;
+        if (api.native) await api.invoke("preferences.update", { restore_session: choice === "restore" });
+        set.startup = choice;
+        NB.store.save(); render();
+      }, button)));
+      el.querySelector("#memorySaver")?.addEventListener("change", event => {
+        const input = event.currentTarget;
+        api.invoke("preferences.update", { memory_saver: input.checked }).then(() => { set.memorySaver = input.checked; })
+          .catch(error => { input.checked = !!set.memorySaver; api.toast(error.message); });
       });
-      el.querySelector("#resetDeck").addEventListener("click", () => {
-        if (confirm("Reset NikBrowse to factory state? Tabs, bookmarks, notes and settings will be lost.")) {
-          NB.store.resetAll(); api.toast("Deck reset — welcome back"); api.hardRefresh();
+      el.querySelector("#blockingSetting")?.addEventListener("change", event => {
+        const input = event.currentTarget;
+        api.invoke("preferences.update", { blocking: input.checked }).then(() => { set.blockTrackers = input.checked; })
+          .catch(error => { input.checked = set.blockTrackers; api.toast(error.message); });
+      });
+      el.querySelector("#updateFilters")?.addEventListener("click", event => refresh(async () => {
+        await api.invoke("blocking.refresh");
+        api.toast("EasyList refresh started");
+      }, event.currentTarget));
+      el.querySelector("#clearCookies")?.addEventListener("click", event => {
+        if (confirm("Clear cookies and cached files? This may sign you out of websites.")) {
+          refresh(async () => {
+            await api.invoke("privacy.clear");
+            api.toast("Clearing cookies and cache");
+          }, event.currentTarget);
         }
       });
-      el.querySelector("#gotoAbout").addEventListener("click", () => api.navigate("nimrod://about"));
+      el.querySelector("#exportSession").addEventListener("click", event => refresh(async () => {
+        const session = api.native ? await api.invoke("session.export") : NB.store.state;
+        triggerBlobDownload("nikbrowse-session.json", JSON.stringify(session, null, 2), "application/json");
+        api.toast("Session exported");
+      }, event.currentTarget));
+      el.querySelector("#resetDeck")?.addEventListener("click", () => {
+        if (confirm("Reset the preview preferences and data?")) { NB.store.resetAll(); api.hardRefresh(); }
+      });
+      el.querySelector("#gotoAbout")?.addEventListener("click", () => api.navigate("nimrod://about"));
+      el.querySelector("[data-settings-page]").settingsStamp = stamp;
     };
     render();
+    if (api.native) api.invoke("preferences.get").then(prefs => {
+      const choice = prefs.restore_session ? "restore" : "home";
+      if (set.startup === choice && set.blockTrackers === prefs.blocking && !!set.memorySaver === !!prefs.memory_saver) return;
+      set.startup = choice;
+      set.blockTrackers = prefs.blocking;
+      set.memorySaver = !!prefs.memory_saver;
+      if (el.querySelector("[data-settings-page]")?.settingsStamp === stamp) render();
+    }).catch(error => api.toast(error.message));
   }
 
-  /* ───────────────────────── ABOUT ───────────────────────── */
   function about(el, api) {
-    const milestones = [
-      ["M1", "CEF window, sandbox ON", "in progress"],
-      ["M2", "adblock request filtering — wired into the native shell", "wired"],
-      ["M3", "TabManager drives native BrowserViews", "wired"],
-      ["M4", "Daily filter-list refresh + cache", "wired"],
-      ["M5", "Benchmark harness", "planned"],
-      ["M6", "CEF updater binary", "planned"],
-    ];
     el.innerHTML = `
-      <div class="page" style="max-width:860px">
-        <div class="page-kicker">About</div>
-        <h1 style="font-size:44px">NikBrowse</h1>
-        <p class="page-sub" style="font-size:13px;margin-top:8px">Browse Fast. Browse Smart. — a personal-use native browser for Ubuntu 24.04,<br>written in Rust on prebuilt CEF. No Chromium fork, no telemetry you didn’t ask for.</p>
-        <div class="settings-card" style="margin-top:26px">
-          <h3>Milestones</h3>
-          <p>Where the native build stands. The deck you’re using previews all of it.</p>
-          ${milestones.map(([m, desc, state]) => `
-            <div class="setting-row"><div><b>${m} — ${desc}</b></div>
-              <span class="status-chip" style="${state === "in progress" ? "color:var(--warn);border-color:var(--warn)" : ""}">${state}</span>
-            </div>`).join("")}
-        </div>
-        <div class="settings-actions" style="margin-top:18px">
-          <button class="ghost-btn" id="aboutBoard">Open The Board ${icon("arrowRight", 13)}</button>
-          <button class="ghost-btn" id="aboutSettings">Settings ${icon("arrowRight", 13)}</button>
-        </div>
-      </div>`;
-    el.querySelector("#aboutBoard").addEventListener("click", () => api.navigate("nimrod://board"));
-    el.querySelector("#aboutSettings").addEventListener("click", () => api.navigate("nimrod://settings"));
+      <main class="page">
+        <div class="page-header"><h1>About NikBrowse</h1></div>
+        <section class="settings-card">
+          <h3>NikBrowse <span id="browserVersion"></span></h3>
+          <p>A desktop browser for Ubuntu powered by Chromium Embedded Framework and Rust.</p>
+          <div class="settings-actions">
+            <button class="ghost-btn" data-about-url="https://github.com/NKS01X/rustbrowser/releases">Release notes</button>
+            <button class="ghost-btn" data-about-url="https://github.com/NKS01X/rustbrowser/issues">Report an issue</button>
+          </div>
+        </section>
+      </main>`;
+    el.querySelectorAll("[data-about-url]").forEach(button =>
+      button.addEventListener("click", () => api.navigate(button.dataset.aboutUrl)));
+    if (api.native) api.invoke("ping").then(({ version }) => {
+      const label = el.querySelector("#browserVersion");
+      if (label) label.textContent = version;
+    }).catch(() => {});
   }
 
   return {

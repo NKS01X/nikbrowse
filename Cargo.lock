@@ -132,7 +132,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bench"
-version = "0.1.5"
+version = "0.1.8"
 
 [[package]]
 name = "bitflags"
@@ -145,10 +145,15 @@ dependencies = [
 
 [[package]]
 name = "browser"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "cef",
+ "listupdater",
+ "netfilter",
+ "serde",
+ "serde_json",
  "tabs",
+ "url",
 ]
 
 [[package]]
@@ -209,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "cef-updater"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -707,7 +712,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "listupdater"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "netfilter",
@@ -750,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "netfilter"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "adblock",
  "anyhow",
@@ -1105,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "tabs"
-version = "0.1.5"
+version = "0.1.8"
 
 [[package]]
 name = "tar"

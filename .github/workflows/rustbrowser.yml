@@ -2,13 +2,13 @@ name: RustBrowser CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: ["**"]
   pull_request:
     branches: [main, develop]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CEF_VERSION: "156.6.0"
@@ -16,7 +16,7 @@ env:
 jobs:
   build:
     name: Build and test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
@@ -56,8 +56,7 @@ jobs:
       - name: Download CEF ${{ env.CEF_VERSION }}
         if: steps.cef-cache.outputs.cache-hit != 'true'
         run: |
-          cargo install export-cef-dir --version "=${CEF_VERSION}" --locked \
-            || cargo install export-cef-dir --locked
+          cargo install export-cef-dir --version "=${CEF_VERSION}" --locked
           export-cef-dir --force "$HOME/.local/share/cef/${CEF_VERSION}"
 
       - name: Set CEF environment
@@ -67,35 +66,30 @@ jobs:
           echo "CEF_PATH=$CEF_DIR" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$CEF_DIR:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
-      - name: Build workspace
-        run: cargo build --workspace
+      - name: Compile and run unit tests
+        run: cargo test --locked --workspace --exclude bench
 
-      - name: Test
-        run: cargo test --workspace --exclude bench
+      - name: Check Deck scripts
+        run: for script in frontend/js/*.js; do node --check "$script"; done
 
-      - name: Benchmark
-        continue-on-error: true
-        run: cargo bench --workspace --exclude bench
-
-      - name: Package .deb
+      - name: Build Ubuntu package
+        env:
+          NIKBROWSE_PACKAGE_TAR: "0"
         run: |
-          mkdir -p debian/usr/bin debian/etc/apparmor.d
-          cp target/debug/browser debian/usr/bin/rustbrowser
-          cp packaging/apparmor/rustbrowser debian/etc/apparmor.d/rustbrowser
-          dpkg-deb --build debian rustbrowser_0.1.1_amd64.deb
+          cargo build --locked -p browser
+          VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
+          scripts/package-linux.sh "$VERSION" target/debug/browser
 
-      - name: Upload .deb
+      - name: Install package and smoke-test the sandboxed browser
+        run: |
+          sudo apt-get install -y xvfb xauth python3-websocket apparmor
+          sudo apt-get install -y ./dist/*.deb
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
+
+      - name: Upload Ubuntu package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rustbrowser-deb
-          path: rustbrowser_0.1.1_amd64.deb
-
-      - name: Sandbox Verification (informational)
-        run: |
-          echo "=========================================="
-          echo "Sandbox verification requires root:"
-          echo "1. sudo cp packaging/apparmor/rustbrowser /etc/apparmor.d/rustbrowser"
-          echo "2. sudo apparmor_parser -r /etc/apparmor.d/rustbrowser"
-          echo "3. chmod 4755 /usr/lib/chromium-browser/chrome-sandbox"
-          echo "4. Visit chrome://sandbox to verify"
-          echo "=========================================="
+          name: nikbrowse-ubuntu-24.04-amd64
+          path: dist/
+          if-no-files-found: ignore

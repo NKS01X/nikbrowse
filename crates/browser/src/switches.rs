@@ -13,6 +13,9 @@ pub const FORBIDDEN: &[&str] = &[
     "disable-site-isolation-trials",
     "disable-web-security",
     "disable-component-update",
+    "single-process",
+    "no-zygote",
+    "disable-namespace-sandbox",
 ];
 
 /// Required switches (no value). Performance switches are added in M5 only.

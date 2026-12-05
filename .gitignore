@@ -21,3 +21,7 @@ bench-results/
 /.npm-global/
 /.ssh/
 /.wget-hsts
+
+# Local release packages
+/dist/
+*.deb

@@ -179,6 +179,7 @@ window.NB = window.NB || {};
   }
 
   function refocusAddress() {
+    dismissDrawer();
     const input = $("#commandInput");
     input.focus();
     input.select();
@@ -428,7 +429,7 @@ window.NB = window.NB || {};
     $("#insightToggleBtn").setAttribute("aria-expanded", String(detailsOpen));
     const drawerOpen = compact.matches && (sidebarOpen || detailsOpen);
     $("#panelBackdrop").hidden = !drawerOpen;
-    $("#stage").inert = drawerOpen;
+    $("#stageCol").inert = drawerOpen;
     scheduleStage();
   }
 
@@ -446,6 +447,12 @@ window.NB = window.NB || {};
   }
 
   const toggleInsight = () => setPanel("insight", $("#insight").hidden, true);
+
+  function dismissDrawer(restoreFocus = false) {
+    if ($("#panelBackdrop").hidden) return false;
+    setPanel(sidebarOpen ? "sidebar" : "insight", false, restoreFocus);
+    return true;
+  }
 
   function setTheme(theme) { store.state.settings.theme = theme; applySettings(); store.save(); }
   function setAccent(accent) { store.state.settings.accent = accent; applySettings(); store.save(); }
@@ -476,6 +483,7 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── find in page ───────────────────────── */
   function openFind() {
+    dismissDrawer();
     if (currentSurface === "native") {
       $("#findbar").hidden = false;
       $("#findInput").focus();
@@ -804,7 +812,7 @@ window.NB = window.NB || {};
     });
     $("#sidebarToggle").addEventListener("click", () => setPanel("sidebar", !sidebarOpen));
     $("#insightClose").addEventListener("click", () => setPanel("insight", false, true));
-    $("#panelBackdrop").addEventListener("click", () => setPanel(sidebarOpen ? "sidebar" : "insight", false, true));
+    $("#panelBackdrop").addEventListener("click", () => dismissDrawer(true));
     compact.addEventListener("change", () => {
       if (compact.matches && $("#sidebar").contains(document.activeElement)) $("#sidebarToggle").focus();
       sidebarOpen = !compact.matches;
@@ -812,7 +820,7 @@ window.NB = window.NB || {};
     });
     $("#skipAddress").addEventListener("click", refocusAddress);
     $("#skipPage").addEventListener("click", () => {
-      if (compact.matches && !$("#panelBackdrop").hidden) setPanel(sidebarOpen ? "sidebar" : "insight", false);
+      dismissDrawer();
       if (currentSurface === "native" && $("#nativeMessage").hidden) {
         requestPageFocus = true;
         scheduleStage();
@@ -979,7 +987,7 @@ window.NB = window.NB || {};
     if (!$("#shortcutSheet").hidden) { if (key === "Escape") toggleShortcutSheet(false); return; }
 
     if (mod && key.toLowerCase() === "k") { e.preventDefault(); togglePalette(); return; }
-    if (mod && key.toLowerCase() === "l") { e.preventDefault(); const i = $("#commandInput"); i.focus(); i.select(); return; }
+    if (mod && key.toLowerCase() === "l") { e.preventDefault(); refocusAddress(); return; }
     if (mod && key.toLowerCase() === "t") {
       e.preventDefault();
       if (native && e.shiftKey) nativeAction("tab.reopen"); else newTab();
@@ -1026,7 +1034,7 @@ window.NB = window.NB || {};
 
     if (key === "Escape") {
       if (!$("#findbar").hidden) { closeFind(); return; }
-      if (!$("#panelBackdrop").hidden) { setPanel(sidebarOpen ? "sidebar" : "insight", false, true); return; }
+      if (dismissDrawer(true)) return;
       if (document.activeElement === $("#commandInput")) $("#commandInput").select();
     }
   });

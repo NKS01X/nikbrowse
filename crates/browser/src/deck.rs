@@ -67,7 +67,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/js/app.js" => asset!("text/javascript", "js/app.js"),
         "/assets/coast.webp" => asset!("image/webp", "assets/coast.webp"),
         "/assets/fonts/atkinson-next.ttf" => asset!("font/ttf", "assets/fonts/atkinson-next.ttf"),
-        "/assets/fonts/chakra-semibold.ttf" => asset!("font/ttf", "assets/fonts/chakra-semibold.ttf"),
+        "/assets/fonts/chakra-semibold.ttf" => {
+            asset!("font/ttf", "assets/fonts/chakra-semibold.ttf")
+        }
         _ => None,
     }
 }

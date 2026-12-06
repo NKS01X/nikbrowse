@@ -14,4 +14,6 @@ The shell markup is in `index.html`, the visual styles are in `css/styles.css`, 
 
 **Settings → Appearance** controls the theme and glass surfaces. The glass layers are part of the browser window. The Deck uses solid surfaces when the OS requests reduced transparency.
 
-New tab photograph: [Foggy morning on the coast](https://commons.wikimedia.org/wiki/File:Foggy_morning_on_the_coast_(Unsplash).jpg) by Jonas Lavoie-Levesque, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The Atkinson Hyperlegible Next and Chakra Petch font licenses are in `assets/fonts/`.
+Jonas Lavoie-Levesque’s new tab photograph is available under CC0. [Foggy morning on the coast](https://commons.wikimedia.org/wiki/File:Foggy_morning_on_the_coast_(Unsplash).jpg) · [CC0 license](https://creativecommons.org/publicdomain/zero/1.0/)
+
+The Atkinson Hyperlegible Next and Chakra Petch font licenses are in `assets/fonts/`.

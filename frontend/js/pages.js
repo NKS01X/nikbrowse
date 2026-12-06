@@ -65,7 +65,7 @@ NB.pages = (() => {
       { title: "Internet Archive", url: "https://archive.org/", icon: "history" },
       { title: "OpenStreetMap", url: "https://www.openstreetmap.org/", icon: "map" },
     ];
-    el.innerHTML = `<main class="page home-page" data-record-view="home">
+    el.innerHTML = `<div class="page home-page" data-record-view="home">
       <section class="home-intro" aria-labelledby="homeTitle">
         <div class="workspace-label"><span aria-hidden="true"></span>${esc(isPrivate ? "Private browsing" : workspace)}</div>
         <h1 id="homeTitle">${isPrivate ? "Private tab" : "New tab"}</h1>
@@ -77,7 +77,7 @@ NB.pages = (() => {
         </form>
       </section>
       ${isPrivate ? "" : '<div id="homeRecords" class="home-grid"></div>'}
-    </main>`;
+    </div>`;
     el.querySelector("#homeForm").addEventListener("submit", event => {
       event.preventDefault();
       api.submitCommand(el.querySelector("#homeSearch").value);
@@ -268,7 +268,11 @@ NB.pages = (() => {
       });
 
       const input = el.querySelector("#libSearch");
-      input.addEventListener("input", () => { q = input.value; renderWithFocus(el, render); });
+      input.addEventListener("input", event => {
+        if (event.isComposing) return;
+        q = input.value;
+        renderWithFocus(el, render);
+      });
       el.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => { filter = c.dataset.tag; renderWithFocus(el, render); }));
       el.querySelectorAll(".bookmark-link").forEach(button => button.addEventListener("click", () => api.navigate(button.dataset.url)));
       el.querySelectorAll("[data-remove]").forEach(btn => btn.addEventListener("click", (e) => {
@@ -321,7 +325,11 @@ NB.pages = (() => {
         </div>`;
 
       const input = el.querySelector("#histSearch");
-      input.addEventListener("input", () => { q = input.value; renderWithFocus(el, render); });
+      input.addEventListener("input", event => {
+        if (event.isComposing) return;
+        q = input.value;
+        renderWithFocus(el, render);
+      });
       el.querySelector("#clearHistory").addEventListener("click", () => {
         if (!confirm("Clear browsing history on this device?")) return;
         if (api.native) {
@@ -426,7 +434,7 @@ NB.pages = (() => {
     const s = store();
     const render = () => {
       el.innerHTML = `
-        <main class="page" data-record-view="downloads">
+        <div class="page" data-record-view="downloads">
           <div class="page-header page-header-row">
             <div><h1>Downloads</h1><p class="page-sub">Completed files are saved to your Downloads folder.</p></div>
             ${api.native && s.downloads.length ? '<button type="button" class="ghost-btn" id="clearDownloads">Clear list</button>' : ""}
@@ -456,7 +464,7 @@ NB.pages = (() => {
               </article>`;
             }).join("") : '<p class="empty-state">Your downloads will appear here.</p>'}
           </div>
-        </main>`;
+        </div>`;
       el.querySelectorAll("[data-starter]").forEach(button => button.addEventListener("click", () => {
         const name = button.dataset.starter;
         const text = starterFiles[name]();
@@ -489,7 +497,7 @@ NB.pages = (() => {
     const stamp = {};
     const render = () => {
       el.innerHTML = `
-        <main class="page" data-settings-page>
+        <div class="page" data-settings-page>
           <div class="page-header"><h1>Settings</h1></div>
           <div class="settings-grid">
             <section class="settings-card">
@@ -551,7 +559,7 @@ NB.pages = (() => {
               </div>
             </section>
           </div>
-        </main>`;
+        </div>`;
       const refresh = async (operation, button) => {
         const buttonText = button?.textContent;
         if (button) button.disabled = true;
@@ -617,7 +625,7 @@ NB.pages = (() => {
 
   function about(el, api) {
     el.innerHTML = `
-      <main class="page">
+      <div class="page">
         <div class="page-header"><h1>About NikBrowse</h1></div>
         <section class="settings-card">
           <h2>NikBrowse <span id="browserVersion"></span></h2>
@@ -627,7 +635,7 @@ NB.pages = (() => {
             <button class="ghost-btn" data-about-url="https://github.com/NKS01X/rustbrowser/issues">Report an issue</button>
           </div>
         </section>
-      </main>`;
+      </div>`;
     el.querySelectorAll("[data-about-url]").forEach(button =>
       button.addEventListener("click", () => api.navigate(button.dataset.aboutUrl)));
     if (api.native) api.invoke("ping").then(({ version }) => {

@@ -156,6 +156,41 @@ def eventually(description, check, seconds=35):
     raise RuntimeError(f"Timed out waiting for {description}: {last_error}")
 
 
+def verify_desktop_identity():
+    window = subprocess.run(
+        ["xprop", "-notype", "-name", "NikBrowse", "WM_CLASS", "_NET_WM_ICON"],
+        capture_output=True, text=True, timeout=5,
+    )
+    if 'WM_CLASS = "rustbrowser", "rustbrowser"' not in window.stdout or "(128 x 128)" not in window.stdout:
+        raise RuntimeError((window.stderr + window.stdout)[:300])
+    return True
+
+
+def verify_tab_closing(deck, browser, base):
+    anchor = deck.api("tab.new", {"url": base + "/keeper"})["id"]
+    keeper = browser.open_target(base + "/keeper")
+    try:
+        eventually("keeper view is drawn", lambda: deck.api("stats")["websiteVisible"])
+        for index in range(6):
+            url = base + f"/close-tab-{index}"
+            closing = deck.api("tab.new", {"url": url})["id"]
+            if index % 2 == 0:
+                target = browser.open_target(url)
+                eventually("closable tab is drawn", lambda: deck.api("stats")["websiteVisible"])
+                target.close()
+                deck.api("tab.activate", {"id": anchor})
+            assert deck.click(f'[data-id="{closing}"] [data-tab-action="close"]')
+            eventually("browser survives closing a website tab", lambda: (
+                (state := deck.api("tab.list"))["active"] == anchor
+                and all(tab["id"] != closing for tab in state["tabs"])
+                and deck.api("stats")["websiteVisible"]
+            ))
+        eventually("keeper tab still responds", lambda: keeper.evaluate("document.title === 'First'"))
+    finally:
+        keeper.close()
+    print("Verified: closing loaded and loading tabs keeps the browser window open", flush=True)
+
+
 class Target:
     def __init__(self, target):
         self.ws = websocket.create_connection(
@@ -293,6 +328,11 @@ def main():
             eventually("visible native Deck", lambda: deck.evaluate(
                 "NativeBridge.available && document.querySelector('#homeSearch') !== null"
             ))
+            eventually("NikBrowse window icon and desktop ID", verify_desktop_identity, seconds=10)
+            if browser.binary == "/usr/bin/rustbrowser":
+                desktop = Path("/usr/share/applications/rustbrowser.desktop").read_text()
+                assert "StartupWMClass=rustbrowser" in desktop
+                assert Path("/usr/share/icons/hicolor/128x128/apps/rustbrowser.png").is_file()
             assert deck.evaluate(
                 "Promise.all([document.fonts.load('400 16px Atkinson'), "
                 "document.fonts.load('600 32px Chakra')]).then(fonts => fonts.every(set => set.length))"
@@ -372,7 +412,13 @@ def main():
                 "&& typeof window.__nikbrowseSend === 'undefined'"
             ))
             local_page.close()
+            verify_tab_closing(deck, browser, base)
             verify_private_proxy(deck, browser, site, base)
+            for tab in deck.api("tab.list")["tabs"]:
+                deck.api("tab.close", {"id": tab["id"]})
+            eventually("last tab closes to a new tab", lambda: deck.evaluate(
+                "document.querySelector('#homeSearch') !== null"
+            ) and deck.api("stats")["tabs"] == 1)
             deck.close()
             print("Verified: installed Deck, native navigation, bookmarks, downloads, private tabs, and session restore")
             if not sandbox_verified:

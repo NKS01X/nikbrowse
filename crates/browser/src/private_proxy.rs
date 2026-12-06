@@ -122,7 +122,8 @@ fn set_preference(preferences: &PreferenceManager, name: &str, value: Value) -> 
     let mut value =
         cef::parse_json_buffer(Some(value.to_string().as_bytes()), JsonParserOptions::RFC)
             .ok_or_else(|| format!("Could not prepare the private proxy preference {name}."))?;
-    let mut error = CefString::default();
+    // A default Rust CefString passes a null pointer, but this CEF API requires writable output.
+    let mut error = CefString::from("Preference rejected");
     if preferences.set_preference(Some(&key), Some(&mut value), Some(&mut error)) != 1 {
         return Err(format!("Private proxy setup failed for {name}. ({error})"));
     }

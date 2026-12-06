@@ -82,7 +82,7 @@ jobs:
 
       - name: Install package and smoke-test the sandboxed browser
         run: |
-          sudo apt-get install -y xvfb xauth python3-websocket apparmor
+          sudo apt-get install -y xvfb xauth x11-utils python3-websocket apparmor
           sudo apt-get install -y ./dist/*.deb
           dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/smoke-linux.py
 

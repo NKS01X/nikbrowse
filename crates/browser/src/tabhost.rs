@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::{mpsc, Arc, RwLock};
+use std::sync::{mpsc, Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tabs::{pressure, Action, Config, Snapshot, TabId, TabManager};
 
@@ -19,6 +19,19 @@ use crate::{deck, ipc, private_proxy};
 
 const SESSION: &str = "session.json";
 const PREFERENCES: &str = "preferences.json";
+const DESKTOP_ID: &str = "rustbrowser";
+const APP_ICON: &[u8] = include_bytes!("../../../assets/icon.png");
+
+fn desktop_id_property() -> CefString {
+    static UTF16_ID: OnceLock<Vec<u16>> = OnceLock::new();
+    let value = UTF16_ID.get_or_init(|| DESKTOP_ID.encode_utf16().collect());
+    // The CEF struct binding returns borrowed strings. Keep this data valid after the callback.
+    CefString::from(sys::cef_string_t {
+        str_: value.as_ptr().cast_mut(),
+        length: value.len(),
+        dtor: None,
+    })
+}
 
 const NEW_TAB: i32 = 1000;
 const CLOSE_TAB: i32 = 1001;
@@ -223,6 +236,12 @@ impl TabHost {
     }
 
     pub fn attach_window(&mut self, window: &mut Window) {
+        if let Some(mut icon) = image_create() {
+            if icon.add_png(1.0, Some(APP_ICON)) == 1 {
+                window.set_window_icon(Some(&mut icon));
+                window.set_window_app_icon(Some(&mut icon));
+            }
+        }
         let mut client = DeckClient::new(
             self.me.clone(),
             self.journal.clone(),
@@ -1252,12 +1271,10 @@ impl TabHost {
         let Some(view) = self.views.remove(&id) else {
             return;
         };
-        let host = view.view.browser().and_then(|browser| browser.host());
+        // Detaching and releasing the BrowserView tears down its Alloy browser.
+        // Closing that browser separately can send a close notification to the window.
         if let Some(overlay) = view.overlay {
             overlay.destroy();
-        }
-        if let Some(host) = host {
-            host.close_browser(1);
         }
     }
 
@@ -1527,6 +1544,14 @@ wrap_window_delegate! {
     impl WindowDelegate {
         fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
 
+        fn linux_window_properties(&self, _window: Option<&mut Window>, properties: Option<&mut LinuxWindowProperties>) -> i32 {
+            let Some(properties) = properties else { return 0 };
+            properties.wayland_app_id = desktop_id_property();
+            properties.wm_class_class = desktop_id_property();
+            properties.wm_class_name = desktop_id_property();
+            1
+        }
+
         fn on_window_created(&self, window: Option<&mut Window>) {
             if let Some(window) = window { self.host.borrow_mut().attach_window(window); }
         }
@@ -1545,7 +1570,7 @@ wrap_window_delegate! {
         fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            let host = self.host.borrow();
+            let Ok(host) = self.host.try_borrow() else { return 0 };
             let views = host.deck.iter().chain(host.views.values().map(|website| &website.view));
             for view in views {
                 if let Some(browser) = view.browser().and_then(|browser| browser.host()) {

@@ -28,6 +28,8 @@ The versioned update script downloads and checks the GitHub release package befo
 
 The default profile is `${XDG_DATA_HOME:-$HOME/.local/share}/rustbrowser/profile`. Private tabs use a separate in-memory Chromium context and are excluded from browsing history and session restore. Files you download in a private tab still go to your Downloads folder.
 
+**Settings → Private proxy** lets you route private web requests through a trusted HTTPS proxy or an existing local SOCKS5 service. For a local Tor service, enter `socks5://127.0.0.1:9050`. Close all private tabs before applying a route change. Private web requests fail when the configured proxy is unavailable. The proxy operator and the sites you visit can still log activity.
+
 ## Build and test
 
 Install Rust, the system dependencies listed in [CI](.github/workflows/rustbrowser.yml), and the pinned CEF runtime:

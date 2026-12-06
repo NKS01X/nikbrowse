@@ -15,7 +15,7 @@ use crate::client::{BrowserClient, DeckClient};
 use crate::downloads::{DownloadControl, LiveDownload};
 use crate::journal::{Journal, BOOKMARKS_FILE, DOWNLOADS_FILE, HISTORY_FILE};
 use crate::session::{self, Preferences, SavedTab, Session, Stream};
-use crate::{deck, ipc};
+use crate::{deck, ipc, private_proxy};
 
 const SESSION: &str = "session.json";
 const PREFERENCES: &str = "preferences.json";
@@ -81,6 +81,12 @@ struct Website {
     overlay: Option<OverlayController>,
 }
 
+enum PrivateContext {
+    Starting { _context: RequestContext },
+    Ready(RequestContext),
+    Failed(String),
+}
+
 #[derive(Default)]
 struct TabDetails {
     stream: Stream,
@@ -104,7 +110,9 @@ pub struct TabHost {
     profile_dir: PathBuf,
     journal: Journal,
     prefs: Preferences,
-    private_context: Option<RequestContext>,
+    private_context: Option<PrivateContext>,
+    private_generation: u64,
+    private_proxy: Result<private_proxy::Settings, &'static str>,
     stage: Rect,
     stage_tab: Option<TabId>,
     live_downloads: HashMap<u32, LiveDownload>,
@@ -115,6 +123,7 @@ pub struct TabHost {
 impl TabHost {
     pub fn new(filter: SharedFilter, profile_dir: PathBuf) -> Rc<RefCell<Self>> {
         let prefs: Preferences = session::read(&profile_dir, PREFERENCES);
+        let private_proxy = private_proxy::Settings::load(&profile_dir);
         let refresh_filters = blocking::spawn_refresh_worker(filter.clone(), &profile_dir)
             .inspect_err(|err| eprintln!("[listupdater] {err}"))
             .ok();
@@ -135,6 +144,8 @@ impl TabHost {
                 profile_dir,
                 prefs,
                 private_context: None,
+                private_generation: 0,
+                private_proxy,
                 stage: Rect::default(),
                 stage_tab: None,
                 live_downloads: HashMap::new(),
@@ -359,7 +370,7 @@ impl TabHost {
             self.closed.push_front(saved);
             self.closed.truncate(20);
         }
-        if !self.details.values().any(|details| details.private) {
+        if !self.has_private_tabs() {
             self.private_context = None;
         }
         if self.mgr.is_empty() {
@@ -794,6 +805,18 @@ impl TabHost {
                 json!({})
             }
             "preferences.get" => json!(&self.prefs),
+            "private_proxy.get" => self.private_proxy_status(),
+            "private_proxy.set" => {
+                if self.has_private_tabs() {
+                    return Err("Close all private tabs before changing the private proxy.".into());
+                }
+                let enabled = args["enabled"].as_bool().ok_or("Choose a proxy mode.")?;
+                let settings = private_proxy::Settings::validate(enabled, string("endpoint")?)?;
+                session::write(&self.profile_dir, private_proxy::FILE, &settings)
+                    .map_err(|_| "Could not save the private proxy settings.")?;
+                self.private_proxy = Ok(settings);
+                self.private_proxy_status()
+            }
             "preferences.update" => {
                 let mut prefs = self.prefs.clone();
                 if let Some(value) = args["restore_session"].as_bool() {
@@ -934,6 +957,28 @@ impl TabHost {
         Ok(())
     }
 
+    fn has_private_tabs(&self) -> bool {
+        self.details.values().any(|details| details.private)
+    }
+
+    fn private_proxy_status(&self) -> Value {
+        match &self.private_proxy {
+            Ok(settings) => json!({"enabled": settings.enabled, "endpoint": settings.endpoint}),
+            Err(error) => json!({"enabled": false, "endpoint": "", "error": error}),
+        }
+    }
+
+    fn private_route(&self) -> &'static str {
+        if matches!(&self.private_context, Some(PrivateContext::Failed(_))) {
+            return "blocked";
+        }
+        match &self.private_proxy {
+            Ok(settings) if settings.enabled => "proxy",
+            Ok(_) => "direct",
+            Err(_) => "blocked",
+        }
+    }
+
     fn active_site(&self) -> Result<(Browser, String), String> {
         let browser = self.active_browser().ok_or("Open a website first")?;
         let url = browser
@@ -1001,6 +1046,8 @@ impl TabHost {
             Some(json!({
                 "id": id.0, "url": tab.snapshot.url, "title": tab.snapshot.title, "pinned": tab.pinned,
                 "orbit": details.stream.orbit, "lane": details.stream.lane, "private": details.private,
+                "privateRoute": details.private.then(|| self.private_route()),
+                "viewReady": self.views.contains_key(&id),
                 "loading": details.loading, "error": details.error, "zoom": zoom, "secure": secure,
                 "blocking": blocking, "blockingGlobal": self.prefs.blocking,
                 "canBack": browser.as_ref().is_some_and(|b| b.can_go_back() == 1),
@@ -1068,33 +1115,77 @@ impl TabHost {
     fn apply(&mut self, actions: Vec<Action>) {
         for action in actions {
             match action {
-                Action::CreateBrowser(id) => self.create_view(id),
+                Action::CreateBrowser(id) | Action::Show(id) => self.create_view(id),
                 Action::Hide(id) => self.set_visible(id, false),
-                Action::Show(_) => {}
                 Action::DestroyBrowser(id) => self.destroy_view(id),
             }
         }
     }
 
+    fn start_private_context(&mut self) -> PrivateContext {
+        let settings = match &self.private_proxy {
+            Ok(settings) => settings,
+            Err(error) => return PrivateContext::Failed((*error).into()),
+        };
+        let context_settings = RequestContextSettings::default();
+        let context = if settings.enabled {
+            self.private_generation += 1;
+            let mut handler = PrivateContextSetup::new(
+                self.me.clone(),
+                self.private_generation,
+                settings.endpoint.clone(),
+            );
+            request_context_create_context(Some(&context_settings), Some(&mut handler))
+                .map(|context| PrivateContext::Starting { _context: context })
+        } else {
+            request_context_create_context(Some(&context_settings), None).map(PrivateContext::Ready)
+        };
+        context.unwrap_or_else(|| {
+            PrivateContext::Failed("Could not start a private browsing context.".into())
+        })
+    }
+
+    fn finish_private_context(&mut self, generation: u64, context: Result<RequestContext, String>) {
+        if self.private_generation != generation
+            || !matches!(self.private_context, Some(PrivateContext::Starting { .. }))
+        {
+            return;
+        }
+        self.private_context = Some(match context {
+            Ok(context) => PrivateContext::Ready(context),
+            Err(error) => PrivateContext::Failed(error),
+        });
+        if let Some(id) = self.mgr.active().filter(|&id| self.is_private(id)) {
+            self.create_view(id);
+        }
+        self.update_stage(false);
+        self.emit("tabs", self.snapshot());
+    }
+
     fn create_view(&mut self, id: TabId) {
-        let Some(window) = self.window.as_ref() else {
+        let Some(window) = self.window.clone() else {
             return;
         };
-        let Some(tab) = self.mgr.get(id) else { return };
-        if deck::is_route(&tab.snapshot.url) || self.views.contains_key(&id) {
+        let Some(url) = self.mgr.get(id).map(|tab| tab.snapshot.url.clone()) else {
+            return;
+        };
+        if deck::is_route(&url) || self.views.contains_key(&id) {
             return;
         }
         let private = self.is_private(id);
-        if private && self.private_context.is_none() {
-            self.private_context =
-                request_context_create_context(Some(&RequestContextSettings::default()), None);
-            if self.private_context.is_none() {
-                self.on_page_error(id, "Could not start a private browsing context.".into());
-                return;
-            }
-        }
         let mut context = if private {
-            self.private_context.clone()
+            if self.private_context.is_none() {
+                self.private_context = Some(self.start_private_context());
+            }
+            match &self.private_context {
+                Some(PrivateContext::Ready(context)) => Some(context.clone()),
+                Some(PrivateContext::Starting { .. }) => return,
+                Some(PrivateContext::Failed(error)) => {
+                    self.on_page_error(id, error.clone());
+                    return;
+                }
+                None => return,
+            }
         } else {
             None
         };
@@ -1110,7 +1201,7 @@ impl TabHost {
         let mut delegate = WebsiteDelegate::new();
         let Some(view) = browser_view_create(
             Some(&mut client),
-            Some(&CefString::from(tab.snapshot.url.as_str())),
+            Some(&CefString::from(url.as_str())),
             Some(&BrowserSettings::default()),
             None,
             context.as_mut(),
@@ -1337,6 +1428,30 @@ wrap_task! {
                     host.borrow_mut().maintenance();
                 }
             });
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct PrivateContextSetup { host: Weak<RefCell<TabHost>>, generation: u64, server: String }
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
+            let context = context.ok_or_else(|| "Could not initialize the private proxy context.".to_owned())
+                .and_then(|context| private_proxy::configure(context, &self.server).map(|()| context.clone()));
+            // Context initialization may run inside a TabHost operation.
+            let mut task = PrivateContextReady::new(self.host.clone(), self.generation, context);
+            post_task(ThreadId::UI, Some(&mut task));
+        }
+    }
+}
+
+wrap_task! {
+    struct PrivateContextReady { host: Weak<RefCell<TabHost>>, generation: u64, context: Result<RequestContext, String> }
+    impl Task {
+        fn execute(&self) {
+            if let Some(host) = self.host.upgrade() {
+                host.borrow_mut().finish_private_context(self.generation, self.context.clone());
+            }
         }
     }
 }

@@ -28,6 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **Frontend — "The Deck"** (`frontend/`): a complete, dependency-free HTML/CSS/JS browser frontend. Keyboard-first command deck instead of a traditional chrome: workspace orbits (Personal/Work/Research/Reading), vertical streams with pin/close, monospace command bar with lock-state icons, `Ctrl+K` fuzzy command palette with scopes (`>` commands, `#` tabs, `*` bookmarks, `@` history), Now/Next/Parked stream kanban (drag & drop), Home Deck (wallpaper, clock, intention, tiles, reading queue), Library, Timeline, Downloads (real on-device file generation), Settings (dark/light/midnight themes, 4 accents, factory reset, JSON export), insight panel (scheme badge, est. reading time, simulated tracker counter, per-site notes), find bar, zoom, full keyboard map, `g`-sequences. Persists to localStorage. Documented real-vs-simulated behavior in `frontend/README.md`.
 - Native M1 shell now loads the Deck as its initial surface via `file://` (search order: `$NIKBROWSE_FRONTEND_DIR` → exe-relative → cwd-relative), falling back to the built-in start page when the deck cannot be located. Passing a URL argument overrides as before.
 
+## [0.2.0] - 2026-12-06
+
+### Added
+
+- Optional private-tab proxy routing through a trusted HTTPS endpoint or an existing local SOCKS5 service. Private web requests fail if the configured proxy is unavailable.
+
+### Fixed
+
+- The Linux window advertises NikBrowse's app icon and desktop identity to docks and task switchers.
+- Closing a website tab and Memory Saver unloading use a single native view teardown path.
+
 ## [0.1.9] - 2026-12-06
 
 ### Added

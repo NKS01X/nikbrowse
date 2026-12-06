@@ -4,8 +4,10 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
+import socketserver
 import subprocess
 import tempfile
 import threading
@@ -18,6 +20,7 @@ import websocket
 
 class TestSite(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.request_paths.add(self.path)
         if self.path == "/file":
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
@@ -37,6 +40,109 @@ class TestSite(http.server.BaseHTTPRequestHandler):
         self.wfile.write(page.encode())
 
 
+class SocksFixture(socketserver.StreamRequestHandler):
+    """Answer browser SOCKS requests locally and record where Chromium sent them."""
+
+    def handle(self):
+        self.connection.settimeout(5)
+        try:
+            self.answer_request()
+        except (OSError, ValueError):
+            return
+
+    def answer_request(self):
+        version, count = self.rfile.read(2)
+        if version != 5 or 0 not in self.rfile.read(count):
+            return
+        self.wfile.write(b"\x05\x00")
+        version, command, _, kind = self.rfile.read(4)
+        if version != 5 or command != 1:
+            return
+        if kind == 3:
+            length = self.rfile.read(1)[0]
+            host = self.rfile.read(length).decode("ascii")
+        elif kind == 1:
+            host = socket.inet_ntoa(self.rfile.read(4))
+        else:
+            return
+        port = int.from_bytes(self.rfile.read(2), "big")
+        self.wfile.write(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+        request = self.rfile.readline(8192).split()
+        if len(request) != 3:
+            return
+        while self.rfile.readline(8192) not in (b"", b"\r\n"):
+            pass
+        self.server.request_targets.add((host, port, request[1]))
+        page = b"<title>Private proxy fixture</title>Request arrived through SOCKS5."
+        self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n"
+                         + f"Content-Length: {len(page)}\r\n\r\n".encode() + page)
+
+
+def verify_private_proxy(deck, browser, site, base):
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture) as proxy:
+        proxy.daemon_threads = True
+        proxy.request_targets = set()
+        thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+        thread.start()
+        try:
+            endpoint = f"socks5://127.0.0.1:{proxy.server_address[1]}"
+            deck.api("tab.navigate", {"url": "nimrod://settings"})
+            eventually("private proxy settings", lambda: deck.evaluate(
+                "document.querySelector('#privateProxyForm fieldset')?.disabled === false"
+            ))
+            deck.evaluate(
+                "document.querySelector('#privateProxyEnabled').checked = true; "
+                f"document.querySelector('#privateProxyEndpoint').value = '{endpoint}'; "
+                "document.querySelector('#privateProxyForm').requestSubmit()"
+            )
+            eventually("proxy enabled from Settings", lambda: deck.api("private_proxy.get").get("enabled"))
+            proxied_id = deck.api("tab.new", {"private": True})["id"]
+            proxy_url = "http://proxy-only.invalid/through-proxy"
+            deck.api("tab.navigate", {"url": proxy_url})
+            def proxy_view():
+                current = next(tab for tab in deck.api("tab.list")["tabs"] if tab["id"] == proxied_id)
+                assert current["error"] is None, current["error"]
+                return current["viewReady"]
+
+            eventually("initialized private proxy context", proxy_view)
+            proxied = browser.open_target(proxy_url)
+            eventually("proxied document", lambda: proxied.evaluate("document.title === 'Private proxy fixture'"))
+            assert ("proxy-only.invalid", 80, b"/through-proxy") in proxy.request_targets, "Proxy must resolve the destination hostname"
+            proxied.close()
+            assert "Proxy on" in deck.evaluate("document.querySelector('#netChip').textContent")
+            error = deck.evaluate(
+                "NativeBridge.invoke('private_proxy.set', {enabled:false, endpoint:''})"
+                ".then(() => null, error => error.message)"
+            )
+            assert error and "Close all private tabs" in error
+
+            direct_url = base + "/regular-with-proxy"
+            deck.api("tab.new", {"url": direct_url})
+            regular = browser.open_target(direct_url)
+            eventually("regular tab direct connection", lambda: "/regular-with-proxy" in site.request_paths)
+            assert not any(target[2] == b"/regular-with-proxy" for target in proxy.request_targets)
+            regular.close()
+            deck.api("tab.activate", {"id": proxied_id})
+        finally:
+            proxy.shutdown()
+
+    blocked_path = "/private-proxy-no-fallback"
+    deck.api("tab.navigate", {"url": base + blocked_path})
+    eventually("proxy failure surfaced in the browser", lambda: deck.evaluate(
+        "!document.querySelector('#nativeMessage').hidden && "
+        "document.querySelector('#nativeMessageText').textContent.includes('proxy')"
+    ))
+    assert blocked_path not in site.request_paths, "Private traffic must not fall back to the direct origin"
+    deck.api("tab.close", {"id": proxied_id})
+    assert deck.api("private_proxy.set", {"enabled": False, "endpoint": endpoint})["enabled"] is False
+    direct_private = deck.api("tab.new", {"url": base + "/private-proxy-off", "private": True})["id"]
+    eventually("direct private connection with proxy off", lambda: "/private-proxy-off" in site.request_paths)
+    deck.api("tab.close", {"id": direct_private})
+    history = deck.api("records.list", {"kind": "history"})["records"]
+    assert not any(record["url"] in {proxy_url, base + "/private-proxy-off"} for record in history)
+    print("Verified: private SOCKS5 routing, proxy-side destination lookup, and no direct fallback", flush=True)
+
+
 def eventually(description, check, seconds=35):
     deadline = time.monotonic() + seconds
     last_error = None
@@ -49,6 +155,47 @@ def eventually(description, check, seconds=35):
             last_error = exc
         time.sleep(0.15)
     raise RuntimeError(f"Timed out waiting for {description}: {last_error}")
+
+
+def verify_desktop_identity(pid):
+    tree = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True, timeout=5)
+    found = []
+    for window_id in re.findall(r"^\s+(0x[\da-f]+)\s", tree, flags=re.MULTILINE):
+        window = subprocess.run(
+            ["xprop", "-notype", "-id", window_id, "_NET_WM_PID", "WM_CLASS", "_NET_WM_ICON"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        if f"_NET_WM_PID = {pid}\n" not in window:
+            continue
+        if 'WM_CLASS = "rustbrowser", "rustbrowser"' in window and "(128 x 128)" in window:
+            return True
+        found.append(window[:170])
+    raise RuntimeError(f"No window with the NikBrowse desktop ID and icon in process {pid}. {found}")
+
+
+def verify_tab_closing(deck, browser, base):
+    anchor = deck.api("tab.new", {"url": base + "/keeper"})["id"]
+    keeper = browser.open_target(base + "/keeper")
+    try:
+        eventually("keeper view is drawn", lambda: deck.api("stats")["websiteVisible"])
+        for index in range(6):
+            url = base + f"/close-tab-{index}"
+            closing = deck.api("tab.new", {"url": url})["id"]
+            if index % 2 == 0:
+                target = browser.open_target(url)
+                eventually("closable tab is drawn", lambda: deck.api("stats")["websiteVisible"])
+                target.close()
+                deck.api("tab.activate", {"id": anchor})
+            assert deck.click(f'[data-id="{closing}"] [data-tab-action="close"]')
+            eventually("browser survives closing a website tab", lambda: (
+                (state := deck.api("tab.list"))["active"] == anchor
+                and all(tab["id"] != closing for tab in state["tabs"])
+                and deck.api("stats")["websiteVisible"]
+            ))
+        eventually("keeper tab still responds", lambda: keeper.evaluate("document.title === 'First'"))
+    finally:
+        keeper.close()
+    print("Verified: closing loaded and loading tabs keeps the browser window open", flush=True)
 
 
 class Target:
@@ -174,6 +321,7 @@ class Browser:
 
 def main():
     site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TestSite)
+    site.request_paths = set()
     threading.Thread(target=site.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{site.server_port}"
     with socket.socket() as listener:
@@ -266,6 +414,18 @@ def main():
                 "&& typeof window.__nikbrowseSend === 'undefined'"
             ))
             local_page.close()
+            verify_tab_closing(deck, browser, base)
+            verify_private_proxy(deck, browser, site, base)
+            for tab in deck.api("tab.list")["tabs"]:
+                deck.api("tab.close", {"id": tab["id"]})
+            eventually("last tab closes to a new tab", lambda: deck.evaluate(
+                "document.querySelector('#homeSearch') !== null"
+            ) and deck.api("stats")["tabs"] == 1)
+            eventually("NikBrowse window icon and desktop ID", lambda: verify_desktop_identity(browser.process.pid), seconds=10)
+            if browser.binary == "/usr/bin/rustbrowser":
+                desktop = Path("/usr/share/applications/rustbrowser.desktop").read_text()
+                assert "StartupWMClass=rustbrowser" in desktop
+                assert Path("/usr/share/icons/hicolor/128x128/apps/rustbrowser.png").is_file()
             deck.close()
             print("Verified: installed Deck, native navigation, bookmarks, downloads, private tabs, and session restore")
             if not sandbox_verified:

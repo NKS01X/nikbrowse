@@ -6,6 +6,7 @@ mod deck;
 mod downloads;
 mod ipc;
 mod journal;
+mod private_proxy;
 mod profile;
 mod render;
 mod session;

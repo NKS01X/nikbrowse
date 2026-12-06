@@ -69,12 +69,15 @@ NB.pages = (() => {
       <section class="home-intro" aria-labelledby="homeTitle">
         <div class="workspace-label"><span aria-hidden="true"></span>${esc(isPrivate ? "Private browsing" : workspace)}</div>
         <h1 id="homeTitle">${isPrivate ? "Private tab" : "New tab"}</h1>
-        ${isPrivate ? '<p class="page-sub">Browsing history from this tab stays out of your history list.</p>' : ""}
+        ${isPrivate ? '<p class="page-sub">Visits from this tab are excluded from browsing history.</p>' : ""}
         <form id="homeForm" class="home-search" role="search">
           ${icon("search", 21)}
           <input id="homeSearch" type="text" placeholder="Search or enter an address" aria-label="Search or enter an address" enterkeyhint="go" spellcheck="false" autocomplete="off" />
           <button type="submit" class="home-go" aria-label="Go">${icon("arrowRight", 20)}</button>
         </form>
+        ${isPrivate && api.native ? `<div class="private-route-row">
+          <span id="privateRouteText"></span><button type="button" class="ghost-btn" id="privateProxySettings">Proxy settings</button>
+        </div>` : ""}
       </section>
       ${isPrivate ? "" : '<div id="homeRecords" class="home-grid"></div>'}
     </div>`;
@@ -82,6 +85,7 @@ NB.pages = (() => {
       event.preventDefault();
       api.submitCommand(el.querySelector("#homeSearch").value);
     });
+    el.querySelector("#privateProxySettings")?.addEventListener("click", () => api.navigate("nimrod://settings"));
     const records = el.querySelector("#homeRecords");
     if (!records) return;
     const route = (title, url, meta, glyph) => `<button type="button" class="home-link" data-url="${esc(url)}">
@@ -549,6 +553,22 @@ NB.pages = (() => {
                   <button class="ghost-btn" id="updateFilters">Refresh EasyList</button>
                   <button class="ghost-btn" id="clearCookies">Clear cookies and cache…</button>
                 </div>
+              </section>
+              <section class="settings-card" aria-labelledby="proxyHeading">
+                <h2 id="proxyHeading">Private proxy</h2>
+                <p id="privateProxyHelp">Use a trusted HTTPS proxy or a local SOCKS5 service. Close all private tabs before changing the route.</p>
+                <form id="privateProxyForm" aria-describedby="privateProxyHelp">
+                  <fieldset disabled>
+                    <label class="setting-row" for="privateProxyEnabled"><b>Use a proxy in private tabs</b>
+                      <span class="switch"><input type="checkbox" id="privateProxyEnabled" /></span>
+                    </label>
+                    <label class="proxy-address" for="privateProxyEndpoint">Proxy address
+                      <input type="url" id="privateProxyEndpoint" class="search-input" placeholder="socks5://127.0.0.1:9050" spellcheck="false" autocomplete="off" />
+                    </label>
+                    <button type="submit" class="ghost-btn">Apply proxy settings</button>
+                  </fieldset>
+                  <p class="page-sub" id="privateProxyStatus" role="status"></p>
+                </form>
               </section>` : ""}
             <section class="settings-card">
               <h2>Browser data</h2>
@@ -601,6 +621,8 @@ NB.pages = (() => {
           }, event.currentTarget);
         }
       });
+      const proxyForm = el.querySelector("#privateProxyForm");
+      if (proxyForm) bindPrivateProxy(proxyForm, api);
       el.querySelector("#exportSession").addEventListener("click", event => refresh(async () => {
         const session = api.native ? await api.invoke("session.export") : NB.store.state;
         triggerBlobDownload("nikbrowse-session.json", JSON.stringify(session, null, 2), "application/json");
@@ -621,6 +643,34 @@ NB.pages = (() => {
       set.memorySaver = !!prefs.memory_saver;
       if (el.querySelector("[data-settings-page]")?.settingsStamp === stamp) renderWithFocus(el, render);
     }).catch(error => api.toast(error.message));
+  }
+
+  function bindPrivateProxy(form, api) {
+    const controls = form.querySelector("fieldset");
+    const enabled = form.querySelector("#privateProxyEnabled");
+    const endpoint = form.querySelector("#privateProxyEndpoint");
+    const status = form.querySelector("#privateProxyStatus");
+    const showSettings = settings => {
+      enabled.checked = settings.enabled;
+      endpoint.value = settings.endpoint;
+      status.textContent = settings.error || (settings.enabled ? "Proxy on for private tabs." : "Proxy off for private tabs.");
+    };
+    api.invoke("private_proxy.get").then(settings => {
+      showSettings(settings);
+      controls.disabled = false;
+    }).catch(error => { status.textContent = error.message; });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      controls.disabled = true;
+      try {
+        showSettings(await api.invoke("private_proxy.set", { enabled: enabled.checked, endpoint: endpoint.value }));
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        controls.disabled = false;
+        if (form.isConnected && document.activeElement === document.body) form.querySelector("button").focus();
+      }
+    });
   }
 
   function about(el, api) {

@@ -244,7 +244,9 @@ wrap_load_handler! {
                 return;
             }
             let text = text.map(ToString::to_string).unwrap_or_default();
-            let message = if text.contains("ERR_CERT_") || text.contains("ERR_SSL_") {
+            let message = if text.contains("ERR_PROXY_") || text.contains("ERR_SOCKS_") || text == "ERR_TUNNEL_CONNECTION_FAILED" {
+                format!("The proxy could not reach this page ({text}). Check the proxy address and connection.")
+            } else if text.contains("ERR_CERT_") || text.contains("ERR_SSL_") {
                 format!("A secure connection could not be established ({text}).")
             } else {
                 format!("The page could not load ({text}).")

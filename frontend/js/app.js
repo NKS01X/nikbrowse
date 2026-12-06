@@ -350,8 +350,13 @@ window.NB = window.NB || {};
     $("#reloadBtn").title = tab.loading ? "Stop loading" : "Reload (Ctrl+R)";
     $("#reloadBtn").setAttribute("aria-label", tab.loading ? "Stop loading" : "Reload");
     $("#reloadBtn").classList.toggle("loading", !!tab.loading);
-    $("#netChip").textContent = tab.private ? "Private tab" : builtin ? "Internal page"
+    const privateRoute = { proxy: "Private · Proxy on", blocked: "Private · Blocked", direct: "Private · Proxy off" };
+    $("#netChip").textContent = tab.private ? privateRoute[tab.privateRoute] || "Private tab" : builtin ? "Internal page"
       : url.startsWith("file:") ? "Local file" : tab.secure ? "Secure" : native ? "Unverified" : "Preview";
+    const privateRouteText = $("#privateRouteText");
+    if (privateRouteText) privateRouteText.textContent = {
+      proxy: "Proxy on for web requests.", blocked: "Browsing is blocked. Review the proxy settings.", direct: "Proxy off. Websites use your regular connection.",
+    }[tab.privateRoute] || "Private browsing";
     if (native && !builtin) {
       zoom = tab.zoom || 1;
       $("#zoomChip").textContent = Math.round(zoom * 100) + "%";
@@ -656,7 +661,7 @@ window.NB = window.NB || {};
       if (!tab) return;
       const surface = $("#nativeSurface");
       const modal = NB.palette.open || !$("#shortcutSheet").hidden || !$("#nativeMessage").hidden || !$("#pageMenu").hidden || !$("#panelBackdrop").hidden;
-      const show = currentSurface === "native" && !modal;
+      const show = currentSurface === "native" && tab.viewReady !== false && !modal;
       const rect = surface.getBoundingClientRect();
       const findOffset = $("#findbar").hidden ? 0 : $("#findbar").offsetHeight + 14;
       const bounds = show ? {
@@ -1066,7 +1071,7 @@ window.NB = window.NB || {};
   }
 
   /* expose minimal handle for debugging in the preview console */
-  window.NikBrowse = { store, navigate, version: "0.1.9-deck" };
+  window.NikBrowse = { store, navigate, version: "0.2.0-deck" };
 
   boot();
 })();

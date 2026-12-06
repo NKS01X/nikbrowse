@@ -56,7 +56,7 @@ mv "$app" "$pkg/opt/rustbrowser"
 ln -s /opt/rustbrowser/rustbrowser "$pkg/usr/bin/rustbrowser"
 install -D -m 644 "$root/debian/rustbrowser.desktop" "$pkg/usr/share/applications/rustbrowser.desktop"
 install -D -m 644 "$root/packaging/apparmor/rustbrowser" "$pkg/etc/apparmor.d/rustbrowser"
-install -D -m 644 "$root/assets/icon.png" "$pkg/usr/share/icons/hicolor/96x96/apps/rustbrowser.png"
+install -D -m 644 "$root/assets/icon.png" "$pkg/usr/share/icons/hicolor/128x128/apps/rustbrowser.png"
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: rustbrowser
 Version: $version

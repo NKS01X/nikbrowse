@@ -1066,7 +1066,7 @@ window.NB = window.NB || {};
   }
 
   /* expose minimal handle for debugging in the preview console */
-  window.NikBrowse = { store, navigate, version: "0.1.7-deck" };
+  window.NikBrowse = { store, navigate, version: "0.1.9-deck" };
 
   boot();
 })();

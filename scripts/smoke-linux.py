@@ -233,6 +233,7 @@ def main():
                 for row in deck.api("records.list", {"kind": "downloads"})["records"]
             ))
             first.evaluate('document.cookie = "regular_profile=1; SameSite=Lax"')
+            assert "regular_profile=1" in first.evaluate("document.cookie")
             assert first.click("#new")
             opened = browser.open_target(base + "/second")
             opened.close()
@@ -245,7 +246,11 @@ def main():
             eventually("private tab shown", lambda: deck.evaluate("document.body.classList.contains('private-tab')"))
             deck.api("tab.navigate", {"url": base + "/private"})
             private = browser.open_target(base + "/private")
-            assert "regular_profile" not in (private.evaluate("document.cookie") or "")
+            private_document = eventually("private document ready", lambda: private.evaluate(
+                f"location.href === '{base}/private' && document.title === 'First' "
+                "? {cookies: document.cookie} : null"
+            ))
+            assert "regular_profile" not in private_document["cookies"]
             private.close()
             deck.close()
             browser.stop(abrupt=True)

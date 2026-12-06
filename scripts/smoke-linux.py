@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import socketserver
@@ -156,14 +157,20 @@ def eventually(description, check, seconds=35):
     raise RuntimeError(f"Timed out waiting for {description}: {last_error}")
 
 
-def verify_desktop_identity():
-    window = subprocess.run(
-        ["xprop", "-notype", "-name", "NikBrowse", "WM_CLASS", "_NET_WM_ICON"],
-        capture_output=True, text=True, timeout=5,
-    )
-    if 'WM_CLASS = "rustbrowser", "rustbrowser"' not in window.stdout or "(128 x 128)" not in window.stdout:
-        raise RuntimeError((window.stderr + window.stdout)[:300])
-    return True
+def verify_desktop_identity(pid):
+    tree = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True, timeout=5)
+    found = []
+    for window_id in re.findall(r"^\s+(0x[\da-f]+)\s", tree, flags=re.MULTILINE):
+        window = subprocess.run(
+            ["xprop", "-notype", "-id", window_id, "_NET_WM_PID", "WM_CLASS", "_NET_WM_ICON"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        if f"_NET_WM_PID = {pid}\n" not in window:
+            continue
+        if 'WM_CLASS = "rustbrowser", "rustbrowser"' in window and "(128 x 128)" in window:
+            return True
+        found.append(window[:170])
+    raise RuntimeError(f"No window with the NikBrowse desktop ID and icon in process {pid}. {found}")
 
 
 def verify_tab_closing(deck, browser, base):
@@ -328,11 +335,6 @@ def main():
             eventually("visible native Deck", lambda: deck.evaluate(
                 "NativeBridge.available && document.querySelector('#homeSearch') !== null"
             ))
-            eventually("NikBrowse window icon and desktop ID", verify_desktop_identity, seconds=10)
-            if browser.binary == "/usr/bin/rustbrowser":
-                desktop = Path("/usr/share/applications/rustbrowser.desktop").read_text()
-                assert "StartupWMClass=rustbrowser" in desktop
-                assert Path("/usr/share/icons/hicolor/128x128/apps/rustbrowser.png").is_file()
             assert deck.evaluate(
                 "Promise.all([document.fonts.load('400 16px Atkinson'), "
                 "document.fonts.load('600 32px Chakra')]).then(fonts => fonts.every(set => set.length))"
@@ -419,6 +421,11 @@ def main():
             eventually("last tab closes to a new tab", lambda: deck.evaluate(
                 "document.querySelector('#homeSearch') !== null"
             ) and deck.api("stats")["tabs"] == 1)
+            eventually("NikBrowse window icon and desktop ID", lambda: verify_desktop_identity(browser.process.pid), seconds=10)
+            if browser.binary == "/usr/bin/rustbrowser":
+                desktop = Path("/usr/share/applications/rustbrowser.desktop").read_text()
+                assert "StartupWMClass=rustbrowser" in desktop
+                assert Path("/usr/share/icons/hicolor/128x128/apps/rustbrowser.png").is_file()
             deck.close()
             print("Verified: installed Deck, native navigation, bookmarks, downloads, private tabs, and session restore")
             if not sandbox_verified:

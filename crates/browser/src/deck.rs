@@ -30,6 +30,7 @@ pub fn is_deck_frame(frame: &Frame) -> bool {
 pub fn register_scheme(registrar: &SchemeRegistrar) {
     let options = SchemeOptions::STANDARD.get_raw()
         | SchemeOptions::SECURE.get_raw()
+        | SchemeOptions::CORS_ENABLED.get_raw()
         | SchemeOptions::DISPLAY_ISOLATED.get_raw();
     assert_eq!(
         registrar.add_custom_scheme(Some(&CefString::from(SCHEME)), options as i32),
@@ -64,7 +65,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/js/palette.js" => asset!("text/javascript", "js/palette.js"),
         "/js/native.js" => asset!("text/javascript", "js/native.js"),
         "/js/app.js" => asset!("text/javascript", "js/app.js"),
-        "/assets/wallpaper.jpg" => asset!("image/jpeg", "assets/wallpaper.jpg"),
+        "/assets/coast.webp" => asset!("image/webp", "assets/coast.webp"),
+        "/assets/fonts/atkinson-next.ttf" => asset!("font/ttf", "assets/fonts/atkinson-next.ttf"),
+        "/assets/fonts/chakra-semibold.ttf" => asset!("font/ttf", "assets/fonts/chakra-semibold.ttf"),
         _ => None,
     }
 }
@@ -93,7 +96,7 @@ wrap_scheme_handler_factory! {
                 "Content-Security-Policy",
                 concat!(
                     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; ",
-                    "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                    "img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
                 ),
             );
             Some(StreamResourceHandler::new(200, "OK".to_string(), mime.to_string(), Some(headers), Some(stream)))

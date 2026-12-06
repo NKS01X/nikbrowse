@@ -22,7 +22,8 @@ The versioned update script downloads and checks the GitHub release package befo
 
 - Use the address bar to visit a site or search. The toolbar provides back, forward, reload, bookmarks, and the browser menu.
 - Open, pin, or close tabs in the sidebar. Switch workspaces in the title bar or manage tab lanes from the Board.
-- Open bookmarks, history, downloads, and settings from the rail or the browser menu. The menu also exposes find, zoom, printing, developer tools, and private tabs.
+- Open bookmarks, history, downloads, and settings from the sidebar or the browser menu. The menu also exposes find, zoom, printing, developer tools, and private tabs.
+- Use **Settings → Appearance** to choose Glass or Solid window surfaces and switch between the system, light, dark, and midnight themes.
 - Use **Ctrl+L** for the address bar, **Ctrl+T** for a new tab, **Ctrl+Shift+T** to reopen the last closed tab, and **Ctrl+K** for the command palette.
 
 The default profile is `${XDG_DATA_HOME:-$HOME/.local/share}/rustbrowser/profile`. Private tabs use a separate in-memory Chromium context and are excluded from browsing history and session restore. Files you download in a private tab still go to your Downloads folder.

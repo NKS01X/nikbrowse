@@ -11,24 +11,12 @@ window.NB_SEED = {
     { id: "reading",  label: "Reading",  color: "#fb7185" },
   ],
 
-  /* quick-launch tiles on the Home Deck */
-  tiles: [
-    { name: "Home Deck",   url: "nimrod://home",      icon: "home",    tint: "linear-gradient(135deg,#0ea5e9,#35e0c5)", builtin: true },
-    { name: "The Board",   url: "nimrod://board",     icon: "board",   tint: "linear-gradient(135deg,#8b5cf6,#c084fc)", builtin: true },
-    { name: "Library",     url: "nimrod://library",   icon: "library", tint: "linear-gradient(135deg,#f59e0b,#fb7185)", builtin: true },
-    { name: "Timeline",    url: "nimrod://timeline",  icon: "history", tint: "linear-gradient(135deg,#34d399,#22d3ee)", builtin: true },
-    { name: "Downloads",   url: "nimrod://downloads", icon: "download",tint: "linear-gradient(135deg,#f97316,#facc15)", builtin: true },
-    { name: "Settings",    url: "nimrod://settings",  icon: "gear",    tint: "linear-gradient(135deg,#64748b,#94a3b8)", builtin: true },
-    { name: "Example",     url: "https://example.com",icon: "globe",   tint: "linear-gradient(135deg,#22d3ee,#818cf8)", badge: "embeds" },
-    { name: "NeverSSL",    url: "http://neverssl.com",icon: "globe",   tint: "linear-gradient(135deg,#fb7185,#f97316)", badge: "embeds" },
-  ],
-
   /* built-in scheme pages exposed to the UI */
   builtins: {
-    "nimrod://home":      { view: "home",      title: "Home Deck" },
-    "nimrod://board":     { view: "board",     title: "The Board" },
-    "nimrod://library":   { view: "library",   title: "Library" },
-    "nimrod://timeline":  { view: "timeline",  title: "Timeline" },
+    "nimrod://home":      { view: "home",      title: "New tab" },
+    "nimrod://board":     { view: "board",     title: "Tab board" },
+    "nimrod://library":   { view: "library",   title: "Bookmarks" },
+    "nimrod://timeline":  { view: "timeline",  title: "History" },
     "nimrod://downloads": { view: "downloads", title: "Downloads" },
     "nimrod://settings":  { view: "settings",  title: "Settings" },
     "nimrod://about":     { view: "about",     title: "About NikBrowse" },
@@ -66,15 +54,14 @@ window.NB_SEED = {
 
   defaults: {
     settings: {
-      theme: "dark",            /* dark | light | midnight */
+      theme: "system",
+      surface: "glass",
       accent: "aurora",         /* aurora | ember | orchid | mint */
       startup: "home",          /* home | restore */
       blockTrackers: true,
       blockThirdPartyCookies: true,
       httpsOnly: true,
       clearOnExit: false,
-      trackerStats: { trackers: 61, cookies: 27, fingerprinting: 12 },
-      sessionBlocked: 0,
     },
     notes: {},                  /* domain -> string */
     tabs: null,                 /* null => built at first boot */

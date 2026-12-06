@@ -35,6 +35,8 @@ for path in LICENSE.txt CREDITS.html; do
   fi
 done
 install -m 644 "$root/README.md" "$root/CHANGELOG.md" "$app/"
+install -d "$app/licenses"
+install -m 644 "$root/frontend/assets/fonts/"*-LICENSE.txt "$app/licenses/"
 cat > "$app/rustbrowser" <<'WRAPPER'
 #!/bin/sh
 set -eu

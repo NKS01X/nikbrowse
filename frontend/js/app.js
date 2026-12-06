@@ -9,7 +9,6 @@ window.NB = window.NB || {};
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const esc = NB.pages.helpers.esc;
-  const hashHue = NB.pages.helpers.hashHue;
   const domainOf = NB.pages.helpers.domainOf;
   const store = NB.store;
   const nativeBridge = window.NativeBridge;
@@ -19,18 +18,18 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── rail views ───────────────────────── */
   const VIEWS = [
-    { view: "home",      label: "Home Deck", tip: "Home Deck (g h)",        icon: '<path d="M4 11l8-7 8 7"/><path d="M6.5 9.5V20h11V9.5"/>' },
-    { view: "board",     label: "Board",     tip: "The Board (g b)",        icon: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9.5 5v14M15 5v14"/>' },
-    { view: "library",   label: "Library",   tip: "Library (g l)",          icon: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z"/>' },
-    { view: "timeline",  label: "Timeline",  tip: "Timeline (g t)",         icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' },
-    { view: "downloads", label: "Downloads", tip: "Downloads (g d)",        icon: '<path d="M12 4v11"/><path d="M7.5 11.5L12 16l4.5-4.5"/><path d="M5 19h14"/>' },
+    { view: "home",      label: "Home", icon: '<path d="M4 11l8-7 8 7"/><path d="M6.5 9.5V20h11V9.5"/>' },
+    { view: "board",     label: "Tab board",     tip: "Tab board (g b)",        icon: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9.5 5v14M15 5v14"/>' },
+    { view: "library",   label: "Bookmarks",   tip: "Bookmarks (g l)",          icon: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z"/>' },
+    { view: "timeline",  label: "History",  tip: "History (g t)",         icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' },
+    { view: "downloads", label: "Downloads", icon: '<path d="M12 4v11"/><path d="M7.5 11.5L12 16l4.5-4.5"/><path d="M5 19h14"/>' },
     { view: "settings",  label: "Settings",  tip: "Settings (g s)",         icon: '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h0a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h0a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v0a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/>' },
   ];
 
-  const RAIL_BOTTOM = [
-    { id: "shortcuts", label: "Keyboard map", tip: "Keyboard map (Ctrl+/)", icon: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>' },
-    { id: "themeToggle", label: "Toggle theme", tip: "Toggle dark / light", icon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>' },
-  ];
+  const compact = matchMedia("(max-width: 850px)");
+  let sidebarOpen = !compact.matches;
+  let sheetTrigger;
+  let previousTabs = "";
 
   let zoom = 1;
   let currentSurface = "builtin";   /* 'builtin' | 'web' */
@@ -71,44 +70,32 @@ window.NB = window.NB || {};
   /* ───────────────────────── rail render ───────────────────────── */
   function renderRail(activeView) {
     const rail = $("#rail");
-    rail.innerHTML =
-      VIEWS.map(v => `
-        <button class="rail-btn" data-view="${v.view}" aria-current="${activeView === v.view}" aria-label="${esc(v.label)}">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${v.icon}</svg>
-          <span class="rail-tip">${esc(v.tip)}</span>
-        </button>`).join("") +
-      `<div class="rail-spacer"></div>` +
-      RAIL_BOTTOM.map(v => `
-        <button class="rail-btn" data-action="${v.id}" aria-label="${esc(v.label)}">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${v.icon}</svg>
-          <span class="rail-tip">${esc(v.tip)}</span>
+    if (!rail.childElementCount) {
+      rail.innerHTML = VIEWS.map(v => `
+        <button type="button" class="rail-btn" data-view="${v.view}">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${v.icon}</svg>
+          <span>${esc(v.label)}</span>
         </button>`).join("");
-
-    $$(".rail-btn[data-view]", rail).forEach(btn =>
-      btn.addEventListener("click", () => navigate(`nimrod://${btn.dataset.view}`)));
-    $$(".rail-btn[data-action]", rail).forEach(btn =>
-      btn.addEventListener("click", () => {
-        if (btn.dataset.action === "shortcuts") toggleShortcutSheet(true);
-        else if (btn.dataset.action === "themeToggle") quickToggleTheme();
-      }));
+      rail.addEventListener("click", event => {
+        const view = event.target.closest("[data-view]")?.dataset.view;
+        if (!view) return;
+        if (compact.matches) setPanel("sidebar", false, true);
+        navigate(`nimrod://${view}`);
+      });
+    }
+    $$(".rail-btn", rail).forEach(button => {
+      if (button.dataset.view === activeView) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
   }
 
-  /* ───────────────────────── orbits ───────────────────────── */
   function renderOrbits() {
-    const s = store.state;
-    $("#orbitSwitch").innerHTML = window.NB_SEED.orbits.map(o => {
-      const n = store.state.tabs.filter(t => t.orbit === o.id).length;
-      return `
-        <button class="orbit-btn" data-orbit="${o.id}" role="tab" aria-selected="${s.orbit === o.id}"
-                style="--orbit-color:${o.color}" title="${esc(o.label)} orbit — ${n} tab${n === 1 ? "" : "s"}">
-          <span class="orbit-dot"></span><span>${esc(o.label)}</span><span class="orbit-count">${n}</span>
-        </button>`;
-    }).join("");
-    $("#orbitName").textContent = window.NB_SEED.orbits.find(o => o.id === s.orbit)?.label || s.orbit;
-    const n = store.orbitTabs().length;
-    $("#orbitMeta").textContent = `${n} tab${n === 1 ? "" : "s"}`;
-    $("#statusOrbit").textContent = `orbit: ${s.orbit}`;
-    $$("#orbitSwitch .orbit-btn").forEach(btn => btn.addEventListener("click", () => switchOrbit(btn.dataset.orbit)));
+    const active = NB_SEED.orbits.find(workspace => workspace.id === store.state.orbit);
+    $("#orbitName").textContent = active?.label || "Workspace";
+    $("#workspaceSelect").value = active?.id || "personal";
+    $$(".orbit-btn").forEach(button => {
+      button.setAttribute("aria-pressed", String(button.dataset.orbit === active?.id));
+    });
   }
 
   function switchOrbit(id) {
@@ -123,9 +110,8 @@ window.NB = window.NB || {};
     s.orbit = id;
     let tabs = store.orbitTabs();
     if (!tabs.length) {
-      store.addTab({ url: "nimrod://home", title: "Home Deck", orbit: id, lane: "now" });
+      store.addTab({ url: "nimrod://home", title: "New tab", orbit: id, lane: "now" });
       tabs = store.orbitTabs();
-      toast(`New stream in the ${id} orbit`);
     }
     if (!tabs.some(t => t.id === s.activeTabId)) s.activeTabId = tabs[0].id;
     store.save();
@@ -136,40 +122,40 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── streams (tabs) ───────────────────────── */
   function renderStreams() {
-    const s = store.state;
-    const list = store.orbitTabs();
+    const list = store.orbitTabs().slice().sort((a, b) => Number(b.pinned) - Number(a.pinned));
     const active = store.activeTab();
     const host = $("#tabList");
-    host.innerHTML = list.length ? list.map(t => `
-      <div class="stream-item ${t.pinned ? "pinned" : ""}" role="tab" tabindex="0" data-id="${esc(t.id)}"
-           aria-selected="${active?.id === t.id}" title="${esc(t.url)}">
-        <span class="stream-lane ${esc(t.lane)}" title="Lane: ${esc(t.lane)}"></span>
-        <span class="favicon" style="background:linear-gradient(140deg,hsl(${hashHue(domainOf(t.url))} 65% 52%),hsl(${(hashHue(domainOf(t.url)) + 48) % 360} 70% 38%))">${esc((t.title || "N").trim().charAt(0).toUpperCase())}</span>
-        <span class="stream-meta">
-          <span class="stream-title">${esc(t.title)}${t.private ? ' <span class="private-dot" title="Private tab">◆</span>' : ''}</span>
-          <span class="stream-domain">${esc(domainOf(t.url))}</span>
-        </span>
-        <button class="stream-pin" data-pin="${esc(t.id)}" title="${t.pinned ? "Unpin" : "Pin"} stream" aria-label="Pin">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="${t.pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7z"/><path d="M12 16v5"/></svg>
+    const signature = JSON.stringify([active?.id, list.map(({ id, url, title, pinned, private: isPrivate }) => [id, url, title, pinned, isPrivate])]);
+    if (signature === previousTabs) return;
+    previousTabs = signature;
+    const focused = document.activeElement;
+    const focusInList = host.contains(focused);
+    const rowId = focused.closest("[data-id]")?.dataset.id;
+    const action = focused.dataset.tabAction;
+    $("#orbitMeta").textContent = `${list.length} ${list.length === 1 ? "tab" : "tabs"}`;
+    host.innerHTML = list.map(tab => {
+      const builtin = isBuiltin(tab.url);
+      const title = builtins[tab.url]?.title || tab.title || domainOf(tab.url);
+      const glyph = builtin ? VIEWS.find(view => view.view === viewOf(tab.url))?.icon : tab.private
+        ? '<path d="M3 12c3-5 15-5 18 0-3 5-15 5-18 0z"/><path d="M10 12h.01M14 12h.01"/>'
+        : '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c-4 5-4 11 0 16 4-5 4-11 0-16z"/>';
+      return `<div class="stream-item" role="listitem" data-id="${esc(tab.id)}" data-active="${active?.id === tab.id}">
+        <button type="button" class="stream-select" data-tab-action="activate" ${active?.id === tab.id ? 'aria-current="true"' : ''}>
+          <span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${glyph || '<circle cx="12" cy="12" r="7"/>'}</svg></span>
+          <span class="stream-meta"><span class="stream-title">${esc(title)}</span>${!builtin ? `<span class="stream-domain">${tab.private ? "Private · " : ""}${esc(domainOf(tab.url))}</span>` : ""}</span>
         </button>
-        <button class="stream-close" data-close="${esc(t.id)}" title="Close tab" aria-label="Close tab">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        <button type="button" class="stream-pin" data-tab-action="pin" aria-label="Pin ${esc(title)}" aria-pressed="${!!tab.pinned}" title="${tab.pinned ? "Unpin" : "Pin"} tab">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7zM12 16v5"/></svg>
         </button>
-      </div>`).join("")
-      : `<div class="streams-empty">No tabs in this workspace.</div>`;
-
-    /* pinned streams float to the top */
-    $("#orbitMeta").textContent = `${list.length} tab${list.length === 1 ? "" : "s"}${list.some(t => t.pinned) ? " · pinned first" : ""}`;
-
-    $$(".stream-item", host).forEach(node => {
-      node.addEventListener("click", (e) => { if (!e.target.closest("[data-close],[data-pin]")) activateTab(node.dataset.id); });
-      node.addEventListener("keydown", (e) => { if (e.target === node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); activateTab(node.dataset.id); } });
-    });
-    $$("[data-close]", host).forEach(b => b.addEventListener("click", () => closeTab(b.dataset.close)));
-    $$("[data-pin]", host).forEach(b => b.addEventListener("click", () => {
-      const t = store.state.tabs.find(t => t.id === b.dataset.pin);
-      if (t) updateTab(t.id, { pinned: !t.pinned });
-    }));
+        <button type="button" class="stream-close" data-tab-action="close" aria-label="Close ${esc(title)}" title="Close tab">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+      </div>`;
+    }).join("");
+    if (focusInList) {
+      const row = $$("[data-id]", host).find(node => node.dataset.id === rowId);
+      (row?.querySelector(`[data-tab-action="${action}"]`) || $("[aria-current]", host) || $("#newTabBtn")).focus();
+    }
   }
 
   /* ───────────────────────── navigation core ───────────────────────── */
@@ -187,8 +173,7 @@ window.NB = window.NB || {};
       invoke,
       refreshRecords,
       refocusAddress,
-      onTabsChanged: () => { renderStreams(); renderOrbits(); },
-      setTheme, setAccent,
+      setTheme, setAccent, setWindowSurface,
       hardRefresh: () => { applySettings(); renderAll(); restoreTab(store.activeTab(), false); },
     };
   }
@@ -207,6 +192,7 @@ window.NB = window.NB || {};
 
   function applyBuiltin(view) {
     currentSurface = "builtin";
+    document.body.dataset.page = view;
     $("#nativeSurface").hidden = true;
     $("#nativeMessage").hidden = true;
     webSurface().hidden = true;
@@ -220,6 +206,7 @@ window.NB = window.NB || {};
 
   function applyExternal(url) {
     currentSurface = "web";
+    document.body.dataset.page = "web";
     pageHost().hidden = true;
     pageHost().innerHTML = "";
     renderRail(null);
@@ -231,7 +218,6 @@ window.NB = window.NB || {};
       if (currentSurface === "web" && frame.hidden === false) {
         /* cross-origin frames rarely fire reliable error events — offer the escape hatch */
         $("#frameFallback").hidden = false;
-        $("#insEmbed").textContent = "refused / blocked";
         setStatus("Site may be refusing to frame — see options");
       }
     }, 9000);
@@ -270,14 +256,10 @@ window.NB = window.NB || {};
     if (builtin) applyBuiltin(viewOf(target));
     else applyExternal(target);
 
-    /* plausible tracker toll — simulated, honest label in UI */
-    if (!builtin && store.state.settings.blockTrackers) {
-      const n = 2 + Math.floor(Math.random() * 8);
-      store.bumpBlocked(n, n);
-      const tEl = $("#insTrackers"); if (tEl) tEl.textContent = String(tab.trackers ?? n);
+    if (recordHistory && !builtin) {
+      store.pushHistory({ title, url: target });
+      window.dispatchEvent(new CustomEvent("deck:records", { detail: "history" }));
     }
-
-    if (recordHistory) store.pushHistory({ title, url: target });
 
     updateChrome(target, title);
     renderStreams();
@@ -317,12 +299,12 @@ window.NB = window.NB || {};
 
   const newTab = () => {
     if (native) return nativeAction("tab.new").then(refocusAddress);
-    store.addTab({ url: "nimrod://home", title: "Home Deck", orbit: store.state.orbit, lane: "now" });
+    store.addTab({ url: "nimrod://home", title: "New tab", orbit: store.state.orbit, lane: "now" });
     renderOrbits();
     const tab = store.activeTab();
     renderStreams();
     restoreTab(tab, false);
-    $("#commandInput").blur();
+    refocusAddress();
   };
 
   function updateChrome(url, title) {
@@ -330,43 +312,32 @@ window.NB = window.NB || {};
     const tab = store.activeTab();
     const input = $("#commandInput");
     if (document.activeElement !== input || input.dataset.pageUrl !== url) {
-      input.value = builtin && native ? "" : url;
+      input.value = builtin ? "" : url;
     }
     input.dataset.pageUrl = url;
     const lock = $("#cmdLock");
-    if (builtin) { lock.className = "cmd-lock internal"; lock.innerHTML = lockSvg("spark"); }
+    if (builtin) { lock.className = "cmd-lock internal"; lock.innerHTML = lockSvg("search"); }
     else if (native ? tab?.secure : url.startsWith("https://")) { lock.className = "cmd-lock"; lock.innerHTML = lockSvg("lock"); }
     else { lock.className = "cmd-lock warn"; lock.innerHTML = lockSvg("warn"); }
 
-    document.title = `${title} — NikBrowse`;
-    $("#bookmarkBtn").classList.toggle("active", store.isBookmarked(url));
-    $("#insOpenWeb").style.visibility = builtin ? "hidden" : "visible";
-    $("#openWebBtn").style.visibility = builtin ? "hidden" : "visible";
-
-    /* insight panel */
-    const d = builtin ? "NikBrowse" : domainOf(url);
-    $("#insDomain").textContent = d;
+    document.title = `${builtins[url]?.title || title} — NikBrowse`;
+    syncBookmarkControls(url);
+    $("#insOpenWeb").hidden = builtin;
+    $("#insCopyLink").disabled = builtin;
+    const domain = builtin ? "NikBrowse" : domainOf(url);
+    $("#insDomain").textContent = domain;
     const notes = $("#insNotes");
-    if (notes.dataset.domain !== d || tab?.private) {
-      notes.value = tab?.private ? "" : store.state.notes[d] || "";
+    $("#siteNotes").hidden = builtin || !!tab.private;
+    if (notes.dataset.domain !== domain || tab.private) {
+      notes.value = tab.private ? "" : store.state.notes[domain] || "";
     }
-    notes.disabled = !!tab?.private;
-    $("#readLater").disabled = builtin || !!tab?.private;
-    notes.dataset.domain = d;
-    $("#notesDomainTag").textContent = d;
-    const badge = $("#insDomainBadge");
-    badge.textContent = esc(d.replace(/^www\./, "").charAt(0).toUpperCase());
-    const hue = hashHue(d);
-    badge.style.background = `linear-gradient(140deg,hsl(${hue} 65% 55%),hsl(${(hue + 50) % 360} 70% 40%))`;
+    notes.dataset.domain = tab.private ? "" : domain;
+    $("#readLater").disabled = !!tab.private || !/^https?:/i.test(url);
+    const secure = native ? tab.secure : url.startsWith("https://");
     const chip = $("#insScheme");
-    if (builtin) { chip.textContent = "internal"; chip.className = "scheme-chip internal"; }
-    else if (native ? tab?.secure : url.startsWith("https://")) { chip.textContent = "Secure connection"; chip.className = "scheme-chip secure"; }
-    else { chip.textContent = tab?.error ? "Connection error" : "Connection not verified"; chip.className = "scheme-chip insecure"; }
-    $("#insReadingTime").textContent = builtin ? "—" : `~${3 + (hashHue(d) % 11)} min (est.)`;
-    const active = store.activeTab();
-    $("#insTrackers").textContent = String(active?.trackers || 0);
-    $("#insEmbed").textContent = builtin ? "Built-in" : native ? "Native page" : "Embedded preview";
-    $("#siteControls").hidden = !native || tab.blocking == null;
+    chip.textContent = builtin ? "Internal page" : secure ? "Secure connection" : tab.error ? "Connection error" : "Connection unverified";
+    chip.className = `scheme-chip ${secure ? "secure" : ""}`;
+    $("#siteControls").hidden = !native || tab.blocking == null || builtin;
     $("#siteBlocking").disabled = !tab.blockingGlobal || !!tab.private;
     $("#siteBlocking").textContent = tab.blocking ? "Pause blocking for this site" : "Enable blocking for this site";
     $("#moveWorkspace").value = tab.orbit;
@@ -378,20 +349,19 @@ window.NB = window.NB || {};
     $("#reloadBtn").title = tab.loading ? "Stop loading" : "Reload (Ctrl+R)";
     $("#reloadBtn").setAttribute("aria-label", tab.loading ? "Stop loading" : "Reload");
     $("#reloadBtn").classList.toggle("loading", !!tab.loading);
-    $("#bookmarkBtn").disabled = native && (builtin || !!tab.private || !/^https?:/i.test(url));
     $("#netChip").textContent = tab.private ? "Private tab" : builtin ? "Internal page"
       : url.startsWith("file:") ? "Local file" : tab.secure ? "Secure" : native ? "Unverified" : "Preview";
     if (native && !builtin) {
       zoom = tab.zoom || 1;
       $("#zoomChip").textContent = Math.round(zoom * 100) + "%";
     }
-    setStatus(tab.loading ? "Loading…" : builtin ? title : tab.error ? "Page unavailable" : domainOf(url));
+    setStatus(tab.loading ? "Loading…" : builtin ? builtins[url].title : tab.error ? "Page unavailable" : domainOf(url));
   }
 
   const lockSvg = (kind) => ({
     lock: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
     warn: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 4.1L2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0z"/></svg>',
-    spark: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4.5 13.5H11L9.5 22 18 10.5h-6.5L13 2z"/></svg>',
+    search: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>',
   }[kind]);
 
   function goBack() {
@@ -448,50 +418,47 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── insight panel ───────────────────────── */
   function updatePulse() {
-    const stats = store.state.settings.trackerStats;
-    const total = native ? nativeBlocked : store.state.settings.sessionBlocked;
-    $("#tbBlockedCount").textContent = String(total);
-    $("#pulseTotal").textContent = String(total);
-    const rows = [
-      ["Trackers", stats.trackers],
-      ["Cookies", stats.cookies],
-      ["Fingerprinting", stats.fingerprinting],
-    ];
-    const max = Math.max(...rows.map(r => r[1]), 1);
-    $("#pulseBars").innerHTML = native ? "" : rows.map(([label, val]) => `
-      <div class="pulse-row"><span>${label}</span>
-        <div class="pulse-track"><div class="pulse-fill" style="width:${Math.round((val / max) * 100)}%"></div></div>
-        <span>${val}</span>
-      </div>`).join("");
-    /* home deck big counter, if visible */
-    $$('[data-stat="blocked"]').forEach(n => n.textContent = String(total));
+    $("#pulseTotal").textContent = nativeBlocked.toLocaleString();
   }
 
-  const toggleInsight = () => {
-    const panel = $("#insight");
-    panel.classList.toggle("collapsed");
-    $("#insightToggleBtn").classList.toggle("active", !panel.classList.contains("collapsed"));
-  };
+  function syncPanels() {
+    const detailsOpen = !$("#insight").hidden;
+    $("#sidebar").hidden = !sidebarOpen;
+    $("#sidebarToggle").setAttribute("aria-expanded", String(sidebarOpen));
+    $("#insightToggleBtn").setAttribute("aria-expanded", String(detailsOpen));
+    const drawerOpen = compact.matches && (sidebarOpen || detailsOpen);
+    $("#panelBackdrop").hidden = !drawerOpen;
+    $("#stage").inert = drawerOpen;
+    scheduleStage();
+  }
 
-  /* ───────────────────────── theme / accent ───────────────────────── */
-  function setTheme(theme) { store.state.settings.theme = theme; document.documentElement.dataset.theme = theme; store.save(); }
-  function setAccent(accent) { store.state.settings.accent = accent; document.documentElement.dataset.accent = accent; store.save(); }
+  function setPanel(panel, open, restoreFocus = false) {
+    if (panel === "sidebar") {
+      sidebarOpen = open;
+      if (open && compact.matches) $("#insight").hidden = true;
+    } else {
+      $("#insight").hidden = !open;
+      if (open && compact.matches) sidebarOpen = false;
+    }
+    syncPanels();
+    if (open && compact.matches) $(panel === "sidebar" ? "#newTabBtn" : "#insightClose").focus();
+    if (!open && restoreFocus) $(panel === "sidebar" ? "#sidebarToggle" : "#insightToggleBtn").focus();
+  }
+
+  const toggleInsight = () => setPanel("insight", $("#insight").hidden, true);
+
+  function setTheme(theme) { store.state.settings.theme = theme; applySettings(); store.save(); }
+  function setAccent(accent) { store.state.settings.accent = accent; applySettings(); store.save(); }
+  function setWindowSurface(surface) { store.state.settings.surface = surface; applySettings(); store.save(); }
   function quickToggleTheme() {
-    const order = ["dark", "light", "midnight"];
-    const cur = store.state.settings.theme;
-    setTheme(order[(order.indexOf(cur) + 1) % order.length]);
-    toast(`Theme: ${store.state.settings.theme}`);
-    refreshVisibleSettings();
+    const dark = store.state.settings.theme === "dark" || store.state.settings.theme === "midnight" ||
+      (store.state.settings.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    setTheme(dark ? "light" : "dark");
+    if (viewOf(store.activeTab()?.url) === "settings") $("#themeSelect").value = store.state.settings.theme;
   }
-  const refreshVisibleSettings = () => {
-    /* keep the settings view in sync if it is on screen */
-    const view = viewOf(store.activeTab()?.url);
-    if (view === "settings") NB.pages.settings(pageHost(), api());
-  };
   const applySettings = () => {
-    document.documentElement.dataset.theme = store.state.settings.theme;
-    document.documentElement.dataset.accent = store.state.settings.accent;
-    if (!native) $("#netChip").textContent = "Preview";
+    const { theme, accent, surface } = store.state.settings;
+    Object.assign(document.documentElement.dataset, { theme, accent, surface });
   };
 
   /* ───────────────────────── zoom ───────────────────────── */
@@ -536,6 +503,7 @@ window.NB = window.NB || {};
     lastFind = "";
     if (native && currentSurface === "native") nativeAction("tab.find", { text: "" });
     scheduleStage();
+    refocusAddress();
   };
   function runFind(backwards = false, repeat = false) {
     const q = $("#findInput").value;
@@ -553,34 +521,30 @@ window.NB = window.NB || {};
 
   /* ───────────────────────── shortcut sheet ───────────────────────── */
   const SHORTCUTS = [
-    ["Command palette", ["Ctrl", "K"]],
-    ["Focus command bar", ["Ctrl", "L"]],
-    ["New stream", ["Ctrl", "T"]],
-    ["Close stream", ["Ctrl", "W"]],
-    ["Reopen palette with selection…", ["Ctrl", "K"]],
-    ["Bookmark page", ["Ctrl", "D"]],
-    ["Find in page", ["Ctrl", "F"]],
-    ["Reload surface", ["Ctrl", "R"]],
-    ["Back / Forward", ["Alt", "←/→"]],
-    ["Home deck", ["Alt", "Home"]],
-    ["Next / previous stream", ["Ctrl", "Tab"]],
-    ["Jump to stream 1–9", ["Ctrl", "1…9"]],
-    ["Home · g then", ["H"]],
-    ["Board · g then", ["B"]],
-    ["Library · g then", ["L"]],
-    ["Timeline · g then", ["T"]],
-    ["Downloads · g then", ["D"]],
-    ["Settings · g then", ["S"]],
-    ["Zoom in / out / reset", ["Ctrl", "+/−/0"]],
-    ["Toggle insight panel", ["Ctrl", "."]],
-    ["This sheet", ["Ctrl", "/"]],
+    ["Command palette", ["Ctrl", "K"]], ["Address bar", ["Ctrl", "L"]],
+    ["New tab", ["Ctrl", "T"]], ["Close tab", ["Ctrl", "W"]],
+    ["Bookmark page", ["Ctrl", "D"]], ["Find in page", ["Ctrl", "F"]],
+    ["Reload", ["Ctrl", "R"]], ["Back / Forward", ["Alt", "← / →"]],
+    ["Home", ["Alt", "Home"]], ["Next tab", ["Ctrl", "Tab"]],
+    ["Switch to tab 1–9", ["Ctrl", "1–9"]], ["Zoom controls", ["Ctrl", "+ / − / 0"]],
+    ["Page details", ["Ctrl", "."]], ["Keyboard shortcuts", ["Ctrl", "/"]],
+    ...(native ? [["Open file", ["Ctrl", "O"]], ["Print", ["Ctrl", "P"]],
+      ["Private tab", ["Ctrl", "Shift", "N"]], ["Reopen closed tab", ["Ctrl", "Shift", "T"]]] : []),
   ];
   function toggleShortcutSheet(force) {
     const sheet = $("#shortcutSheet");
     const show = force ?? sheet.hidden;
+    if (show === !sheet.hidden) return;
+    if (show) {
+      sheetTrigger = document.activeElement;
+      $("#sheetGrid").innerHTML = SHORTCUTS.map(([label, keys]) => `
+        <div class="shortcut-row"><span>${esc(label)}</span><span class="shortcut-keys">${keys.map(k => `<kbd>${esc(k)}</kbd>`).join("")}</span></div>`).join("");
+    }
     sheet.hidden = !show;
-    if (show) $("#sheetGrid").innerHTML = SHORTCUTS.map(([label, keys]) => `
-      <div class="shortcut-row"><b>${esc(label)}</b><span class="shortcut-keys">${keys.map(k => `<kbd>${esc(k)}</kbd>`).join("")}</span></div>`).join("");
+    $("#app").inert = show;
+    if (show) $(".sheet-head button", sheet).focus();
+    else if (sheetTrigger?.isConnected && sheetTrigger !== document.body) sheetTrigger.focus();
+    else refocusAddress();
   }
 
   /* ───────────────────────── palette content ───────────────────────── */
@@ -589,24 +553,24 @@ window.NB = window.NB || {};
     const s = store.state;
     const cmd = (label, run, keys, keywords = "") => ({ group: "Commands", label, run, keys, keywords });
     const items = [
-      cmd("New stream", newTab, "Ctrl T", "open tab create"),
-      cmd("Close current stream", () => closeTab(s.activeTabId), "Ctrl W", "tab"),
-      cmd("Reload surface", reload, "Ctrl R", "refresh"),
+      cmd("New tab", newTab, "Ctrl T", "open tab create"),
+      cmd("Close current tab", () => closeTab(s.activeTabId), "Ctrl W", "tab"),
+      cmd("Reload", reload, "Ctrl R", "refresh"),
       cmd("Go back", goBack, "Alt ←"), cmd("Go forward", goForward, "Alt →"),
-      cmd("Home Deck", () => navigate("nimrod://home"), "g H", "new tab start"),
-      cmd("The Board — tab kanban", () => navigate("nimrod://board"), "g B", "kanban lanes focus"),
-      cmd("Library — bookmarks", () => navigate("nimrod://library"), "g L", "saved"),
-      cmd("Timeline — history", () => navigate("nimrod://timeline"), "g T", "recent"),
-      cmd("Downloads", () => navigate("nimrod://downloads"), "g D"),
-      cmd("Settings", () => navigate("nimrod://settings"), "g S", "preferences theme"),
+      cmd("Home", () => navigate("nimrod://home"), "Alt Home", "new tab start"),
+      cmd("Tab board", () => navigate("nimrod://board"), "", "kanban lanes focus"),
+      cmd("Bookmarks", () => navigate("nimrod://library"), "", "saved"),
+      cmd("History", () => navigate("nimrod://timeline"), "", "recent"),
+      cmd("Downloads", () => navigate("nimrod://downloads"), ""),
+      cmd("Settings", () => navigate("nimrod://settings"), "", "preferences theme"),
       cmd("About NikBrowse", () => navigate("nimrod://about"), "", "version milestone"),
       cmd("Bookmark this page", () => toggleBookmarkCurrent(), "Ctrl D", "save star"),
       cmd("Copy link address", copyCurrentLink, "", "clipboard url"),
-      cmd("Open on the web ↗", openCurrentOnWeb, "", "external browser"),
+      cmd("Open in new tab", openCurrentOnWeb, "", "external browser"),
       cmd("Find in page", openFind, "Ctrl F"),
       cmd("Zoom in", () => setZoom(zoom + 0.1), "Ctrl +"), cmd("Zoom out", () => setZoom(zoom - 0.1), "Ctrl −"), cmd("Reset zoom", () => setZoom(1), "Ctrl 0"),
-      cmd("Toggle insight panel", toggleInsight, "Ctrl .", "privacy sidebar"),
-      cmd("Toggle theme (dark / light / midnight)", quickToggleTheme, "", "appearance dark light oled"),
+      cmd("Page details", toggleInsight, "Ctrl .", "privacy sidebar"),
+      cmd("Switch light or dark theme", quickToggleTheme, "", "appearance dark light oled"),
       ...(native ? [
         cmd("New private tab", () => nativeAction("tab.new", { private: true }).then(refocusAddress), "Ctrl Shift N", "incognito"),
         cmd("Reopen closed tab", () => nativeAction("tab.reopen"), "Ctrl Shift T", "undo"),
@@ -614,7 +578,7 @@ window.NB = window.NB || {};
         cmd("Developer tools", () => nativeAction("tab.devtools"), "", "inspect console"),
         cmd("Export session", () => navigate("nimrod://settings"), "", "download backup"),
       ] : []),
-      cmd("Keyboard shortcuts sheet", () => toggleShortcutSheet(true), "Ctrl /", "keys help"),
+      cmd("Keyboard shortcuts", () => toggleShortcutSheet(true), "Ctrl /", "keys help"),
       ...(!native ? [cmd("Reset preview", () => { if (confirm("Reset this preview?")) { store.resetAll(); applySettings(); renderAll(); activateTab(store.state.tabs[0].id); } }, "", "wipe clean")] : []),
     ];
     for (const t of s.tabs) {
@@ -635,17 +599,27 @@ window.NB = window.NB || {};
     NB.palette.show(prefill || "");
   }
 
+  function syncBookmarkControls(url) {
+    const saved = store.isBookmarked(url);
+    const disabled = !!store.activeTab()?.private || !/^https?:/i.test(url);
+    for (const button of [$("#bookmarkBtn"), $("#insBookmark")]) {
+      button.disabled = disabled;
+      button.setAttribute("aria-pressed", String(saved));
+    }
+  }
+
   function toggleBookmarkCurrent() {
-    const tab = store.activeTab(); if (!tab) return;
+    const tab = store.activeTab();
+    if (!tab || tab.private || !/^https?:/i.test(tab.url)) return;
     if (native) {
-      if (tab.private || !/^https?:/i.test(tab.url)) return;
       return nativeAction("bookmark.toggle").then(result => {
         if (result) toast(result.bookmarked ? "Bookmark added" : "Bookmark removed");
       });
     }
     const added = store.toggleBookmark({ title: tab.title, url: tab.url });
-    $("#bookmarkBtn").classList.toggle("active", added);
-    toast(added ? "Bookmarked — see Library (g l)" : "Bookmark removed");
+    syncBookmarkControls(tab.url);
+    window.dispatchEvent(new CustomEvent("deck:records", { detail: "bookmarks" }));
+    toast(added ? "Bookmark added" : "Bookmark removed");
   }
 
   async function copyCurrentLink() {
@@ -673,7 +647,7 @@ window.NB = window.NB || {};
       const tab = store.activeTab();
       if (!tab) return;
       const surface = $("#nativeSurface");
-      const modal = NB.palette.open || !$("#shortcutSheet").hidden || !$("#nativeMessage").hidden || !$("#pageMenu").hidden;
+      const modal = NB.palette.open || !$("#shortcutSheet").hidden || !$("#nativeMessage").hidden || !$("#pageMenu").hidden || !$("#panelBackdrop").hidden;
       const show = currentSurface === "native" && !modal;
       const rect = surface.getBoundingClientRect();
       const findOffset = $("#findbar").hidden ? 0 : $("#findbar").offsetHeight + 14;
@@ -712,10 +686,12 @@ window.NB = window.NB || {};
     renderedUrl = tab.url;
     document.body.classList.toggle("private-tab", !!tab.private);
     if (isBuiltin(tab.url)) {
-      if (changed || tab.url === "nimrod://board") applyBuiltin(viewOf(tab.url));
+      if (changed) applyBuiltin(viewOf(tab.url));
+      else if (tab.url === "nimrod://board") window.dispatchEvent(new CustomEvent("deck:records", { detail: "tabs" }));
     } else {
       if (currentSurface !== "native") {
         currentSurface = "native";
+        document.body.dataset.page = "web";
         pageHost().hidden = true;
         webSurface().hidden = true;
         $("#nativeSurface").hidden = false;
@@ -752,7 +728,7 @@ window.NB = window.NB || {};
     else if (kind === "bookmarks") store.state.bookmarks = records.map(row => ({ ...row, title: row.title || domainOf(row.url), added: time(row) }));
     else store.state.downloads = records.map(row => ({ ...row, time: time(row) }));
     const active = store.activeTab();
-    if (active && kind === "bookmarks") $("#bookmarkBtn").classList.toggle("active", store.isBookmarked(active.url));
+    if (active && kind === "bookmarks") syncBookmarkControls(active.url);
     window.dispatchEvent(new CustomEvent("deck:records", { detail: kind }));
   }
 
@@ -806,15 +782,53 @@ window.NB = window.NB || {};
   }
 
   function bindChrome() {
-    $("#newTabBtn").addEventListener("click", newTab);
+    const workspaces = NB_SEED.orbits;
+    $("#workspaceSelect").replaceChildren(...workspaces.map(workspace => new Option(workspace.label, workspace.id)));
+    $("#workspaceSelect").addEventListener("change", event => switchOrbit(event.target.value));
+    $("#orbitSwitch").innerHTML = workspaces.map(workspace => `<button type="button" class="orbit-btn" data-orbit="${workspace.id}">${esc(workspace.label)}</button>`).join("");
+    $("#orbitSwitch").addEventListener("click", event => {
+      const orbit = event.target.closest("[data-orbit]")?.dataset.orbit;
+      if (orbit) switchOrbit(orbit);
+    });
+    $("#tabList").addEventListener("click", event => {
+      const button = event.target.closest("[data-tab-action]");
+      if (!button) return;
+      const id = button.closest("[data-id]").dataset.id;
+      const tab = store.state.tabs.find(item => item.id === id);
+      if (!tab) return;
+      if (button.dataset.tabAction === "activate") {
+        if (compact.matches) setPanel("sidebar", false, true);
+        activateTab(id);
+      } else if (button.dataset.tabAction === "close") closeTab(id);
+      else updateTab(id, { pinned: !tab.pinned });
+    });
+    $("#sidebarToggle").addEventListener("click", () => setPanel("sidebar", !sidebarOpen));
+    $("#insightClose").addEventListener("click", () => setPanel("insight", false, true));
+    $("#panelBackdrop").addEventListener("click", () => setPanel(sidebarOpen ? "sidebar" : "insight", false, true));
+    compact.addEventListener("change", () => {
+      if (compact.matches && $("#sidebar").contains(document.activeElement)) $("#sidebarToggle").focus();
+      sidebarOpen = !compact.matches;
+      syncPanels();
+    });
+    $("#skipAddress").addEventListener("click", refocusAddress);
+    $("#skipPage").addEventListener("click", () => {
+      if (compact.matches && !$("#panelBackdrop").hidden) setPanel(sidebarOpen ? "sidebar" : "insight", false);
+      if (currentSurface === "native" && $("#nativeMessage").hidden) {
+        requestPageFocus = true;
+        scheduleStage();
+      } else if (currentSurface === "web") webSurface().focus();
+      else if (!$("#nativeMessage").hidden) ($("#nativeAllow").hidden ? $("#nativeDeny") : $("#nativeAllow")).focus();
+      else pageHost().focus();
+    });
+    $("#newTabBtn").addEventListener("click", () => {
+      if (compact.matches) setPanel("sidebar", false);
+      newTab();
+    });
     $("#openPaletteBtn").addEventListener("click", () => togglePalette());
-    $("#paletteBtn").addEventListener("click", () => togglePalette());
     $("#backBtn").addEventListener("click", goBack);
     $("#fwdBtn").addEventListener("click", goForward);
     $("#reloadBtn").addEventListener("click", reload);
-    $("#homeBtn").addEventListener("click", () => navigate("nimrod://home"));
     $("#bookmarkBtn").addEventListener("click", toggleBookmarkCurrent);
-    $("#openWebBtn").addEventListener("click", openCurrentOnWeb);
     $("#insightToggleBtn").addEventListener("click", toggleInsight);
     $("#insCopyLink").addEventListener("click", copyCurrentLink);
     $("#readLater").addEventListener("click", () => {
@@ -828,6 +842,7 @@ window.NB = window.NB || {};
         id: crypto.randomUUID(), title: tab.title, url: tab.url, source: domainOf(tab.url), done: false,
       });
       store.save();
+      window.dispatchEvent(new CustomEvent("deck:records", { detail: "queue" }));
       toast("Added to your reading list");
     });
     $("#insBookmark").addEventListener("click", toggleBookmarkCurrent);
@@ -837,7 +852,6 @@ window.NB = window.NB || {};
     $("#commandForm").addEventListener("submit", (e) => { e.preventDefault(); submitCommand($("#commandInput").value); });
     $("#commandInput").addEventListener("focus", (e) => e.target.select());
 
-    $("#privateTabBtn").addEventListener("click", () => nativeAction("tab.new", { private: true }).then(refocusAddress));
     $("#siteBlocking").addEventListener("click", () => nativeAction("site.blocking.toggle"));
     $("#resetPermissions").addEventListener("click", () => nativeAction("site.permissions.reset")
       .then(result => { if (result) toast("Site permissions reset"); }));
@@ -850,7 +864,9 @@ window.NB = window.NB || {};
     workspace.replaceChildren(...NB_SEED.orbits.map(orbit => new Option(orbit.label, orbit.id)));
     workspace.addEventListener("change", () => {
       const tab = store.activeTab();
-      if (tab) updateTab(tab.id, { orbit: workspace.value });
+      if (!tab) return;
+      if (native) updateTab(tab.id, { orbit: workspace.value });
+      else { updateTab(tab.id, { orbit: workspace.value }); store.setActiveTab(tab.id); renderAll(); }
     });
     bindBrowserMenu();
     $("#insNotes").addEventListener("input", (e) => {
@@ -863,24 +879,13 @@ window.NB = window.NB || {};
       window.clearTimeout(frameLoadTimer);
       if (currentSurface !== "web") return;
       $("#frameFallback").hidden = true;
-      $("#insEmbed").textContent = "loaded";
-      setStatus("Surface loaded");
+      setStatus(domainOf(store.activeTab()?.url || ""));
     });
 
-    if (window.NativeBridge && window.NativeBridge.available) {
-      const nbInvoke = (cmd) => () => window.NativeBridge.invoke(cmd).catch(() => toast("Native bridge error"));
-      $("#winMin").addEventListener("click", nbInvoke("window.minimize"));
-      $("#winClose").addEventListener("click", nbInvoke("window.close"));
-      $("#winMax").addEventListener("click", nbInvoke("window.toggle_maximize"));
-    } else {
-      $("#winMin").addEventListener("click", () => toast("Minimise lives in the native window frame — this preview stays put"));
-      $("#winClose").addEventListener("click", () => toast("Close is handled by the native CEF window (try Alt+F4 in the real build)"));
-      $("#winMax").addEventListener("click", async () => {
-        try {
-          if (document.fullscreenElement) await document.exitFullscreen();
-          else await document.documentElement.requestFullscreen();
-        } catch { toast("Fullscreen not available in this context"); }
-      });
+    if (native) {
+      $("#winMin").addEventListener("click", () => nativeAction("window.minimize"));
+      $("#winClose").addEventListener("click", () => nativeAction("window.close"));
+      $("#winMax").addEventListener("click", () => nativeAction("window.toggle_maximize"));
     }
 
     /* find bar */
@@ -895,7 +900,11 @@ window.NB = window.NB || {};
 
     /* overlays */
     $("#shortcutSheet").addEventListener("click", (e) => { if (e.target.hasAttribute("data-close-sheet")) toggleShortcutSheet(false); });
+    $("#shortcutSheet").addEventListener("keydown", event => {
+      if (event.key === "Tab") event.preventDefault();
+    });
     NB.palette.bind();
+    syncPanels();
   }
 
   function bindBrowserMenu() {
@@ -911,6 +920,13 @@ window.NB = window.NB || {};
       else if (restoreFocus) button.focus();
     };
     button.addEventListener("click", () => open(menu.hidden));
+    items().forEach(item => { item.tabIndex = -1; });
+    button.addEventListener("keydown", event => {
+      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      event.preventDefault();
+      open(true);
+      if (event.key === "ArrowUp") items().at(-1)?.focus();
+    });
     document.addEventListener("pointerdown", (event) => {
       if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) open(false);
     });
@@ -939,6 +955,9 @@ window.NB = window.NB || {};
       print: () => nativeAction("tab.print"),
       fullscreen: () => nativeAction("window.fullscreen"),
       devtools: () => nativeAction("tab.devtools"),
+      home: () => navigate("nimrod://home"),
+      palette: () => togglePalette(),
+      shortcuts: () => toggleShortcutSheet(true),
       bookmarks: () => navigate("nimrod://library"),
       history: () => navigate("nimrod://timeline"),
       downloads: () => navigate("nimrod://downloads"),
@@ -951,15 +970,12 @@ window.NB = window.NB || {};
   }
 
   /* global keyboard map */
-  let gPending = 0;
-  const isTyping = (t) => t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
-
   window.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
 
     /* let the palette consume its own keys */
-    if (NB.palette.open) return;
+    if (NB.palette.open || e.defaultPrevented) return;
     if (!$("#shortcutSheet").hidden) { if (key === "Escape") toggleShortcutSheet(false); return; }
 
     if (mod && key.toLowerCase() === "k") { e.preventDefault(); togglePalette(); return; }
@@ -986,7 +1002,7 @@ window.NB = window.NB || {};
 
     /* Ctrl+1..9 jump streams in orbit */
     if (mod && /^[1-9]$/.test(key)) {
-      const tabs = store.orbitTabs();
+      const tabs = store.orbitTabs().slice().sort((a, b) => Number(b.pinned) - Number(a.pinned));
       const i = Number(key) - 1;
       if (tabs[i]) { e.preventDefault(); activateTab(tabs[i].id); }
       return;
@@ -1008,42 +1024,19 @@ window.NB = window.NB || {};
     if (e.altKey && key === "ArrowRight") { e.preventDefault(); goForward(); return; }
     if (e.altKey && key === "Home") { e.preventDefault(); navigate("nimrod://home"); return; }
 
-    /* g-sequences (only when not typing) */
-    if (!isTyping(e.target)) {
-      if (key.toLowerCase() === "g" && !mod && !e.altKey) { gPending = Date.now(); return; }
-      if (gPending && Date.now() - gPending < 1100) {
-        const map = { h: "nimrod://home", b: "nimrod://board", l: "nimrod://library", t: "nimrod://timeline", d: "nimrod://downloads", s: "nimrod://settings" };
-        const dest = map[key.toLowerCase()];
-        if (dest) { e.preventDefault(); gPending = 0; navigate(dest); return; }
-      }
-      gPending = 0;
-    }
-
     if (key === "Escape") {
       if (!$("#findbar").hidden) { closeFind(); return; }
-      if (document.activeElement === $("#commandInput")) $("#commandInput").blur();
+      if (!$("#panelBackdrop").hidden) { setPanel(sidebarOpen ? "sidebar" : "insight", false, true); return; }
+      if (document.activeElement === $("#commandInput")) $("#commandInput").select();
     }
   });
 
-  /* clock + date ticking */
-  const tickClock = () => {
-    const now = new Date();
-    const t = now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-    $("#clockChip").textContent = t;
-    $$("[data-clock]").forEach(n => n.textContent = now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-    $$("[data-fulldate]").forEach(n => n.textContent = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
-  };
-
-  /* ───────────────────────── go ───────────────────────── */
   function boot() {
-    $("#insight").classList.add("collapsed");
-    $("#insightToggleBtn").setAttribute("aria-expanded", "false");
+    document.body.classList.toggle("native", native);
     if (native) store.useNative();
     applySettings();
     bindChrome();
     renderAll();
-    setInterval(tickClock, 1000);
-    tickClock();
 
     if (native) {
       bindNative();
@@ -1055,13 +1048,12 @@ window.NB = window.NB || {};
     let active = store.activeTab();
     if (startup === "home") {
       const home = store.state.tabs.find(t => t.url === "nimrod://home" && t.orbit === store.state.orbit)
-                || store.addTab({ url: "nimrod://home", title: "Home Deck", orbit: store.state.orbit, lane: "now" });
+                || store.addTab({ url: "nimrod://home", title: "New tab", orbit: store.state.orbit, lane: "now" });
       store.setActiveTab(home.id);
       active = store.activeTab();
       renderAll();
     }
     restoreTab(active, false);
-    setStatus("Ready — Ctrl+K for the palette");
     updatePulse();
   }
 

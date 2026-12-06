@@ -25,17 +25,16 @@ NB.store = (() => {
       url, title, orbit, lane,
       pinned: false,
       createdAt: now - minutesAgo * 60_000,
-      trackers: 0,
     });
     return {
       orbit: "personal",
       tabs: [
-        tab("nimrod://home", "Home Deck", "personal", "now", 4),
+        tab("nimrod://home", "New tab", "personal", "now", 4),
         tab("https://example.com/", "Example Domain", "personal", "now", 31),
-        tab("nimrod://library", "Library — bookmarks", "work", "next", 12),
+        tab("nimrod://library", "Bookmarks", "work", "next", 12),
         tab("https://github.com/", "GitHub", "work", "now", 45),
         tab("nimrod://about", "About NikBrowse", "research", "parked", 190),
-        tab("nimrod://timeline", "Timeline — history", "reading", "next", 75),
+        tab("nimrod://timeline", "History", "reading", "next", 75),
       ],
       activeTabId: null, // resolved on first paint
       bookmarks: structuredClone(seed.bookmarks),
@@ -101,7 +100,7 @@ NB.store = (() => {
     const t = {
       id: "t" + Math.random().toString(36).slice(2, 9),
       url, title: title || url, orbit: orbit || state.orbit,
-      lane: lane || "now", pinned: false, createdAt: Date.now(), trackers: 0,
+      lane: lane || "now", pinned: false, createdAt: Date.now(),
     };
     state.tabs.push(t);
     state.activeTabId = t.id;
@@ -114,7 +113,7 @@ NB.store = (() => {
     if (idx < 0) return null;
     const [removed] = state.tabs.splice(idx, 1);
     if (state.tabs.length === 0) {
-      const t = addTab({ url: "nimrod://home", title: "Home Deck", orbit: state.orbit, lane: "now" });
+      addTab({ url: "nimrod://home", title: "New tab", orbit: state.orbit, lane: "now" });
       return removed;
     }
     if (state.activeTabId === id) {
@@ -151,15 +150,6 @@ NB.store = (() => {
     return true;
   }
 
-  function bumpBlocked(n, perTab) {
-    state.settings.sessionBlocked = (state.settings.sessionBlocked || 0) + n;
-    const t = state.tabs.find(t => t.id === state.activeTabId);
-    if (t) t.trackers = (t.trackers || 0) + (perTab ?? n);
-    const s = state.settings.trackerStats;
-    s.trackers += n; s.cookies += Math.round(n * 0.45); s.fingerprinting += Math.round(n * 0.2);
-    save();
-  }
-
   function resetAll() {
     localStorage.removeItem(KEY);
     state = freshState();
@@ -170,6 +160,6 @@ NB.store = (() => {
   return {
     get state() { return state; },
     save, useNative, adoptTabs, orbitTabs, activeTab, setActiveTab, addTab, closeTab, updateTab,
-    pushHistory, isBookmarked, toggleBookmark, bumpBlocked, resetAll,
+    pushHistory, isBookmarked, toggleBookmark, resetAll,
   };
 })();

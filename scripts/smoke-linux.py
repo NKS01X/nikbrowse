@@ -188,6 +188,10 @@ def main():
                 "NativeBridge.available && document.querySelector('#homeSearch') !== null"
             ))
             assert deck.evaluate(
+                "Promise.all([document.fonts.load('400 16px Atkinson'), "
+                "document.fonts.load('600 32px Chakra')]).then(fonts => fonts.every(set => set.length))"
+            ), "Bundled Deck fonts must load from the native origin"
+            assert deck.evaluate(
                 f"(() => {{ const input = document.querySelector('#commandInput'); input.value = '{base}/'; "
                 "input.form.requestSubmit(); return true; })()"
             )
@@ -200,6 +204,15 @@ def main():
                 deck.evaluate("!document.querySelector('#titlebar').hidden")
                 and deck.api("stats").get("websiteVisible")
             ))
+            assert deck.click("#pageMenuBtn")
+            eventually("browser menu above the website", lambda: not deck.api("stats")["websiteVisible"])
+            escape = {"key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}
+            for event_type in ("keyDown", "keyUp"):
+                deck.request("Input.dispatchKeyEvent", {"type": event_type, **escape})
+            eventually("focus returned to the browser menu button", lambda: deck.evaluate(
+                "document.querySelector('#pageMenu').hidden && document.activeElement.id === 'pageMenuBtn'"
+            ))
+            eventually("website view restored after dismissing the menu", lambda: deck.api("stats")["websiteVisible"])
             eventually("first page link", lambda: first.click("#next"))
             second = browser.open_target(base + "/second")
             second.close()
